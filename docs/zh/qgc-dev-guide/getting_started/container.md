@@ -1,96 +1,111 @@
 # 使用容器构建
 
-社区创建了一个 Docker 镜像，这使得构建基于 Linux 的 QGC 应用程序变得容易得多。
-这可以大大提高您的生产力，并帮助您进行测试。
+QGroundControl provides Docker images that make it much easier to build a Linux-based QGC application, without installing Qt or any other requirements on your machine.
+The same images are used by CI, so a container build is also a quick way to reproduce a CI failure.
 
 ## 关于容器
 
-容器位于 `./depl/docker` 目录中。
-基于 ubuntu 20.04。
-它在构建时预先安装所有依赖关系，包括Qt，因为一个脚本位于同一个目录中，`install-qt-linux.sh`。
-使用容器的主要优点是使用 `CMake` 构建系统和它在 `qmake` 上的许多改进
+The container files are located in the [`deploy/docker`](https://github.com/mavlink/qgroundcontrol/tree/master/deploy/docker) directory:
 
-## 构建容器
+- `Dockerfile`: a single multi-stage file with a target for each builder image: `linux` (x86_64 AppImage), `linux-cross` (aarch64 cross-build), `android` (APK) and `devcontainer` (see [VS Code Dev Container](#vs-code-dev-container)).
+- `variants.json`: the build variants, which select a target, base image and build arguments.
+  The default `ubuntu` variant is based on **Ubuntu 24.04**; there are also `ubuntu-2204`, `ubuntu-2604`, `debian`, `fedora`, `arch`, `aarch64` and `android` variants.
+- `run_docker.py`: builds a variant's image and runs a QGC build in it.
 
-### 脚本
+Each image installs the dependencies and Qt at image build time with the scripts in `tools/setup`, using the versions from `.github/build-config.json`.
+Base images are pulled from the [Amazon ECR Public mirror](https://gallery.ecr.aws/docker) of the Docker official images, so builds aren't subject to Docker Hub's anonymous pull limit.
 
-要使用脚本构建容器，请在 qgc 根目录中运行此命令
+## Building QGC using the Script
 
+To build the image and then build QGC in it, run this command from the QGC root directory:
+
+```sh
+python3 deploy/docker/run_docker.py build ubuntu
 ```
-./depl/docker/run-docker-ubuntu.sh
+
+(`just docker` runs the same command.)
+Replace `ubuntu` with any variant from `variants.json`, and optionally append a build type (`Release` by default, or `Debug`, `RelWithDebInfo`, `MinSizeRel`).
+The build output, including the AppImage, is written to `build/` (`build-aarch64/` for the `aarch64` variant).
+
+To rebuild with an image you already built, use `run`:
+
+```sh
+python3 deploy/docker/run_docker.py run qgc-ubuntu-docker Release --fuse
 ```
 
-### 手册
+The script runs the container as your user and mounts the source and build directories. `--fuse` gives the container access to FUSE, which the AppImage checks need. Environment variables adjust the run:
 
-如果你想要手动使用容器构建，那么你必须先构建镜像。
-您可以使用 docker 完成这个操作，从QGC 源代码目录的根目录运行下面的脚本。
+| Variable      | Purpose                                                                                        |
+| ------------- | ---------------------------------------------------------------------------------------------- |
+| `BUILD_DIR`   | Build output directory (default: `build` in the source)     |
+| `SOURCE_DIR`  | Source directory for `run` (default: the current directory) |
+| `JOBS`        | Number of parallel build jobs                                                                  |
+| `CLEAN_BUILD` | `1` empties the build directory first (`aarch64` variant)                   |
 
-```
-docker build --file ./deploy/docker/Dockerfile-build-ubuntu -t qgc-ubuntu-docker .
+根据您的系统资源或分配给您的 Docker 守护进程的资源，构建步骤可能需要一些时间。
+
+## Building Manually
+
+If you want to build using the container manually, first build the image by running the following command from the root of the QGC source code directory:
+
+```sh
+docker build --target linux --file ./deploy/docker/Dockerfile -t qgc-ubuntu-docker .
 ```
 
 :::info
 `-t` 选项至关重要。
-请记住，这是为镜像添加标签以便日后引用，因为同一容器可能会有多个构建版本。
+Keep in mind this is tagging the image for later reference since you can have multiple builds of the same container.
 :::
 
 ::: info
-If building on a Mac computer with an M1 chip you must also specify the build option `--platform linux/x86_64` as shown:
+The `linux` image builds x86\_64 binaries. On a computer with an Apple silicon (ARM) chip you must also specify the build option `--platform linux/x86_64` as shown:
 
-```
-docker build --platform linux/x86_64 --file ./deploy/docker/Dockerfile-build-ubuntu -t qgc-ubuntu-docker .
+```sh
+docker build --platform linux/x86_64 --target linux --file ./deploy/docker/Dockerfile -t qgc-ubuntu-docker .
 ```
 
 否则，你将会遇到一个构建错误，比如：
 
-```
+```sh
 qemu-x86_64: Could not open '/lib64/ld-linux-x86-64.so.2': No such file or directory
 ```
 
 :::
 
-## 使用容器构建QGC
+Then create a `build` directory in the source tree to hold the artifacts, and run the image using the tag provided above, from the root directory:
 
-要使用该容器构建 QGC，首先需要定义一个目录来保存构建产物。
-我们建议你在源代码树中创建一个“build”目录，然后从根目录使用上述提供的标签按如下方式运行Docker镜像：
-
-```
+```sh
 mkdir build
 docker run --rm -v ${PWD}:/project/source -v ${PWD}/build:/project/build qgc-ubuntu-docker
 ```
 
-::: info
-For up to date docker command and options reference relevant run-script in `deploy/docker`, for example [run-docker-ubuntu.sh](https://github.com/mavlink/qgroundcontrol/blob/master/deploy/docker/run-docker-ubuntu.sh#L16).
+On a Windows host, reference the current directory with `%cd%` instead:
 
-:::
-
-::: info
-If using the script to build the Linux image on a Windows host, you would need to reference the PWD differently.
-On Windows the docker command is:
-
-```
+```sh
 docker run --rm -v %cd%:/project/source -v %cd%/build:/project/build qgc-ubuntu-docker
 ```
 
+:::info
+These commands run the build as `root` and without FUSE, so the AppImage checks are skipped.
+See [`run_docker.py`](https://github.com/mavlink/qgroundcontrol/blob/master/deploy/docker/run_docker.py) for the exact `docker run` options the script uses.
 :::
 
-根据您的系统资源或分配给您的 Docker 守护进程的资源，构建步骤可能需要一些时间。
+## VS Code Dev Container
+
+[`.devcontainer/devcontainer.json`](https://github.com/mavlink/qgroundcontrol/blob/master/.devcontainer/devcontainer.json) builds the `devcontainer` target: the `linux` image with Qt and all dependencies preinstalled, plus a non-root `vscode` user.
+Open the repository in VS Code with the [Dev Containers](https://code.visualstudio.com/docs/devcontainers/containers) extension installed and choose **Reopen in Container**.
+The container installs the C++, CMake, QML and Python extensions and the QGC workspace settings, tasks and launch configurations, so you can build, test and debug from VS Code.
 
 ## 故障处理
 
 ### Windows: 'bash\r': No such file or directory
 
-此错误表明正在以Windows换行符格式运行Linux脚本。如果将 `git` 配置为使用Windows换行符，就可能出现这种情况。
+This error indicates that a Linux script is being run with Windows line endings.
+The repository's `.gitattributes` checks out shell scripts with Linux line endings, so this usually means the working tree was created by an older checkout or converted by another tool.
 
-```
- > [4/7] RUN /tmp/qt/install-qt-linux.sh:
-#9 0.445 /usr/bin/env: 'bash\r': No such file or directory
-```
+Recreate the working tree so Git applies the line-ending rules again (this discards uncommitted changes):
 
-一个修复是强制使用 Linux 行尾使用命令：
-
+```sh
+git rm --cached -r .
+git reset --hard
 ```
-git config --global core.autocrlf false
-```
-
-然后更新/重新创建您的本地资源库。

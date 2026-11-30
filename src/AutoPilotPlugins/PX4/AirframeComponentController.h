@@ -1,25 +1,14 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
-
-/// @file
-///     @author Don Gagne <don@thegagnes.com>
-
 #pragma once
 
 #include <QtCore/QObject>
 #include <QtCore/QVariant>
 #include <QtQmlIntegration/QtQmlIntegration>
 
+#include "QmlObjectListModel.h"
 #include "FactPanelController.h"
 
-/// MVC Controller for AirframeComponent.qml.
+/// \brief MVC Controller for AirframeComponent.qml.
+///
 class AirframeComponentController : public FactPanelController
 {
     Q_OBJECT
@@ -35,7 +24,7 @@ public:
 
     Q_PROPERTY(QString currentAirframeType MEMBER _currentAirframeType CONSTANT)
     Q_PROPERTY(QString currentVehicleName MEMBER _currentVehicleName CONSTANT)
-    Q_PROPERTY(int currentVehicleIndex MEMBER _currentVehicleIndex CONSTANT)
+    Q_PROPERTY(int currentAutostartId MEMBER _currentAutostartId CONSTANT)
 
     Q_PROPERTY(int autostartId MEMBER _autostartId NOTIFY autostartIdChanged)
 
@@ -58,7 +47,7 @@ private:
     QVariantList    _airframeTypes;
     QString         _currentAirframeType;
     QString         _currentVehicleName;
-    int             _currentVehicleIndex;
+    int _currentAutostartId;
     int             _autostartId;
     bool            _showCustomConfigPanel;
     int             _waitParamWriteSignalCount;
@@ -89,11 +78,12 @@ class AirframeType : public QObject
     QML_UNCREATABLE("")
 
 public:
-    AirframeType(const QString& name, const QString& imageResource, QObject* parent = nullptr);
+    AirframeType(const QString& name, const QString& imageResource, const QString& category, QObject* parent = nullptr);
     ~AirframeType();
 
     Q_PROPERTY(QString name MEMBER _name CONSTANT)
     Q_PROPERTY(QString imageResource MEMBER _imageResource CONSTANT)
+    Q_PROPERTY(QString category MEMBER _category CONSTANT)
     Q_PROPERTY(QVariantList airframes MEMBER _airframes CONSTANT)
 
     void addAirframe(const QString& name, int autostartId);
@@ -101,5 +91,6 @@ public:
 private:
     QString         _name;
     QString         _imageResource;
+    QString _category;
     QVariantList    _airframes;
 };

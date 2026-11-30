@@ -1,16 +1,9 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
+#include "QmlObjectListModel.h"
 #include "AirframeComponentController.h"
+#include <QtGui/QGuiApplication>
 #include "AirframeComponentAirframes.h"
 #include "MultiVehicleManager.h"
-#include "QGCApplication.h"
+#include "AppMessages.h"
 #include "LinkManager.h"
 #include "Fact.h"
 #include "Vehicle.h"
@@ -22,10 +15,10 @@
 
 bool AirframeComponentController::_typesRegistered = false;
 
-AirframeComponentController::AirframeComponentController(void) :
-    _currentVehicleIndex(0),
-    _autostartId(0),
-    _showCustomConfigPanel(false)
+AirframeComponentController::AirframeComponentController(void)
+    : _currentAutostartId(0)
+    , _autostartId(0)
+    , _showCustomConfigPanel(false)
 {
     if (!_typesRegistered) {
         _typesRegistered = true;
@@ -41,13 +34,11 @@ AirframeComponentController::AirframeComponentController(void) :
 
     bool autostartFound = false;
     _autostartId = getParameterFact(ParameterManager::defaultComponentId, "SYS_AUTOSTART")->rawValue().toInt();
+    _currentAutostartId = _autostartId;
     _currentVehicleName = QString::number(_autostartId); // Temp val. Replaced with actual vehicle name if found
 
-    for (int tindex = 0; tindex < AirframeComponentAirframes::get().count(); tindex++) {
-
-        const AirframeComponentAirframes::AirframeType_t* pType = AirframeComponentAirframes::get().values().at(tindex);
-
-        AirframeType* airframeType = new AirframeType(pType->name, pType->imageResource, this);
+    for (const AirframeComponentAirframes::AirframeType_t* pType : AirframeComponentAirframes::sortedTypes()) {
+        AirframeType* airframeType = new AirframeType(pType->name, pType->imageResource, pType->category, this);
         Q_CHECK_PTR(airframeType);
 
         for (int index = 0; index < pType->rgAirframeInfo.count(); index++) {
@@ -61,7 +52,6 @@ AirframeComponentController::AirframeComponentController(void) :
                 autostartFound = true;
                 _currentAirframeType = pType->name;
                 _currentVehicleName = pInfo->name;
-                _currentVehicleIndex = index;
             }
             airframeType->addAirframe(pInfo->name, pInfo->autostartId);
         }
@@ -83,7 +73,7 @@ AirframeComponentController::~AirframeComponentController()
 void AirframeComponentController::changeAutostart(void)
 {
     if (MultiVehicleManager::instance()->vehicles()->count() > 1) {
-        qgcApp()->showAppMessage(tr("You cannot change airframe configuration while connected to multiple vehicles."));
+        QGC::showAppMessage(tr("You cannot change airframe configuration while connected to multiple vehicles."));
 		return;
 	}
 
@@ -127,10 +117,11 @@ void AirframeComponentController::_rebootAfterStackUnwind(void)
     LinkManager::instance()->disconnectAll();
 }
 
-AirframeType::AirframeType(const QString& name, const QString& imageResource, QObject* parent) :
-    QObject(parent),
-    _name(name),
-    _imageResource(imageResource)
+AirframeType::AirframeType(const QString& name, const QString& imageResource, const QString& category, QObject* parent)
+    : QObject(parent)
+    , _name(name)
+    , _imageResource(imageResource)
+    , _category(category)
 {
 
 }

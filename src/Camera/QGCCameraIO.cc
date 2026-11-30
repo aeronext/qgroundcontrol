@@ -1,18 +1,11 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 #include "QGCCameraIO.h"
-#include "MavlinkCameraControl.h"
+#include "MAVLinkLib.h"
+#include "MavlinkCameraControlInterface.h"
 #include "LinkInterface.h"
 #include "MAVLinkProtocol.h"
 #include "QGCLoggingCategory.h"
 #include "Vehicle.h"
+#include "VehicleLinkManager.h"
 
 QGC_LOGGING_CATEGORY(QGCCameraParamIOLog, "Camera.QGCCameraParamIO")
 QGC_LOGGING_CATEGORY(QGCCameraParamIOVerbose, "Camera.QGCCameraParamIO:verbose")
@@ -21,7 +14,7 @@ namespace {
     constexpr int kMaxRetries = 3;
 }
 
-QGCCameraParamIO::QGCCameraParamIO(MavlinkCameraControl *control, Fact *fact, Vehicle *vehicle)
+QGCCameraParamIO::QGCCameraParamIO(MavlinkCameraControlInterface *control, Fact *fact, Vehicle *vehicle)
     : QObject(control)
     , _control(control)
     , _fact(fact)
@@ -201,18 +194,14 @@ void QGCCameraParamIO::_sendParameter()
         }
 
         (void) memcpy(&p.param_value[0], &union_value.bytes[0], MAVLINK_MSG_PARAM_EXT_SET_FIELD_PARAM_VALUE_LEN);
-        p.target_system = static_cast<uint8_t>(_vehicle->id());
         p.target_component = static_cast<uint8_t>(_control->compID());
         (void) qstrncpy(p.param_id, _fact->name().toStdString().c_str(), MAVLINK_MSG_PARAM_EXT_SET_FIELD_PARAM_ID_LEN);
 
         mavlink_message_t msg{};
-        (void) mavlink_msg_param_ext_set_encode_chan(
-            static_cast<uint8_t>(MAVLinkProtocol::instance()->getSystemId()),
-            static_cast<uint8_t>(MAVLinkProtocol::getComponentId()),
-            sharedLink->mavlinkChannel(),
-            &msg,
-            &p
-        );
+        (void) mavlink_msg_param_ext_set_pack_chan(MAVLinkProtocol::instance()->getSystemId(),
+                                                   static_cast<uint8_t>(MAVLinkProtocol::getComponentId()),
+                                                   sharedLink->mavlinkChannel(), &msg, _vehicle->id(),
+                                                   p.target_component, p.param_id, p.param_value, p.param_type);
         (void) _vehicle->sendMessageOnLinkThreadSafe(sharedLink.get(), msg);
     }
 
@@ -361,15 +350,8 @@ void QGCCameraParamIO::paramRequest(bool reset)
         (void) strncpy(param_id, _fact->name().toStdString().c_str(), MAVLINK_MSG_PARAM_EXT_REQUEST_READ_FIELD_PARAM_ID_LEN);
         mavlink_message_t msg{};
         (void) mavlink_msg_param_ext_request_read_pack_chan(
-            static_cast<uint8_t>(MAVLinkProtocol::instance()->getSystemId()),
-            static_cast<uint8_t>(MAVLinkProtocol::getComponentId()),
-            sharedLink->mavlinkChannel(),
-            &msg,
-            static_cast<uint8_t>(_vehicle->id()),
-            static_cast<uint8_t>(_control->compID()),
-            param_id,
-            -1
-        );
+            MAVLinkProtocol::instance()->getSystemId(), static_cast<uint8_t>(MAVLinkProtocol::getComponentId()),
+            sharedLink->mavlinkChannel(), &msg, _vehicle->id(), static_cast<uint8_t>(_control->compID()), param_id, -1);
         _vehicle->sendMessageOnLinkThreadSafe(sharedLink.get(), msg);
     }
     _paramRequestTimer.start();

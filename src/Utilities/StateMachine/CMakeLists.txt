@@ -2,26 +2,54 @@
 # State Machine Subsystem
 # ============================================================================
 
-target_sources(${CMAKE_PROJECT_NAME}
+target_sources(
+    ${CMAKE_PROJECT_NAME}
     PRIVATE
-        QGCFinalState.cc
-        QGCFinalState.h
-        QGCState.cc
-        QGCState.h
+        # Core
         QGCStateMachine.cc
         QGCStateMachine.h
-        DelayState.cc
-        DelayState.h
-        FunctionState.cc
-        FunctionState.h
-        SendMavlinkCommandState.cc
-        SendMavlinkCommandState.h
-        SendMavlinkMessageState.cc
-        SendMavlinkMessageState.h
-        ShowAppMessageState.cc
-        ShowAppMessageState.h
-        WaitForMavlinkMessageState.cc
-        WaitForMavlinkMessageState.h
+        QGCStateMachineEvent.cc
+        QGCStateMachineEvent.h
+        Helpers/SignalSender.h
+        # States
+        States/QGCFinalState.cc
+        States/QGCFinalState.h
+        States/QGCState.cc
+        States/QGCState.h
+        States/AsyncFunctionState.cc
+        States/AsyncFunctionState.h
+        States/CompletionWaitState.cc
+        States/CompletionWaitState.h
+        States/DelayState.cc
+        States/DelayState.h
+        States/FunctionState.cc
+        States/FunctionState.h
+        States/SendMavlinkCommandState.cc
+        States/SendMavlinkCommandState.h
+        States/VehicleMessageWaitState.cc
+        States/VehicleMessageWaitState.h
+        States/WaitForMavlinkMessageState.cc
+        States/WaitForMavlinkMessageState.h
+        States/WaitForParamResponseState.cc
+        States/WaitForParamResponseState.h
+        States/WaitStateBase.cc
+        States/WaitStateBase.h
+        States/RetryableRequestMessageState.cc
+        States/RetryableRequestMessageState.h
+        # Transitions
+        Transitions/GuardedTransition.cc
+        Transitions/GuardedTransition.h
+        Transitions/MachineEventTransition.cc
+        Transitions/MachineEventTransition.h
+        Transitions/RetryTransition.cc
+        Transitions/RetryTransition.h
 )
 
-target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(
+    ${CMAKE_PROJECT_NAME}
+    PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}
+        ${CMAKE_CURRENT_SOURCE_DIR}/Helpers
+        ${CMAKE_CURRENT_SOURCE_DIR}/States
+        ${CMAKE_CURRENT_SOURCE_DIR}/Transitions
+)

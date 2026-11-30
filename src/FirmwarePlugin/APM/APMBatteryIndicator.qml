@@ -1,12 +1,3 @@
-/****************************************************************************
- *
- * (c) 2009-2020 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 import QtQuick
 import QtQuick.Layouts
 
@@ -20,7 +11,7 @@ ColumnLayout {
     property Fact batt1Monitor: controller.getParameterFact(-1, "BATT_MONITOR")
     property string disabledString: qsTr("- disabled")
 
-    SettingsGroupLayout {
+    QGCGroupBox {
         Layout.fillWidth:   true
         heading:            qsTr("Low Voltage Failsafe")
         visible:            batt1Monitor.rawValue !== 0
@@ -50,7 +41,7 @@ ColumnLayout {
         }
     }
 
-    SettingsGroupLayout {
+    QGCGroupBox {
         Layout.fillWidth:   true
         heading:            qsTr("Critical Voltage Failsafe")
         visible:            batt1Monitor.rawValue !== 0

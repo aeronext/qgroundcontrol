@@ -1,51 +1,27 @@
 codecov:
-  require_ci_to_pass: yes
+  require_ci_to_pass: false
   notify:
-    after_n_builds: 2  # Wait for at least 2 builds (Debug + Release)
-    wait_for_ci: yes
+    after_n_builds: 1  # Only Linux Debug generates coverage
+    wait_for_ci: false
 
 coverage:
-  precision: 2
-  round: down
   range: "30...90"
 
-  status:
-    project:
-      default:
-        target: 30%
-        threshold: 2%
-        base: auto
-        if_ci_failed: error
-    patch:
-      default:
-        target: 40%
-        threshold: 5%
-        base: auto
-        if_ci_failed: error
+  # No project or patch check on pull requests. Both were informational, and Codecov sometimes
+  # left one of them "in progress" for good, which read as a workflow that was still running.
+  # Its pull request comment and the Build Results comment carry the numbers, and linux.yml
+  # enforces the thresholds (verify_coverage_thresholds.py).
+  status: false
 
 comment:
   layout: "reach,diff,flags,tree,footer"
-  behavior: default
-  require_changes: no
-  require_base: no
-  require_head: yes
+  require_base: false
+  require_head: false
 
+# gcovr reports only src/ and test/ (cmake/modules/Coverage.cmake)
 ignore:
   - "test/**/*"
-  - "tools/**/*"
-  - "deploy/**/*"
-  - "custom/**/*"
-  - "libs/**/*"
-  - "*.qml"
-  - "*.js"
-  - "android/**/*"
 
 flags:
-  debug:
-    paths:
-      - src/
-    carryforward: true
-  release:
-    paths:
-      - src/
+  unittests:
     carryforward: true

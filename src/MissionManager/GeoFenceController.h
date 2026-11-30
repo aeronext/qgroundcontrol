@@ -1,23 +1,11 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 #pragma once
 
-#include <QtCore/QLoggingCategory>
 #include <QtPositioning/QGeoCoordinate>
 #include <QtQmlIntegration/QtQmlIntegration>
 
 #include "PlanElementController.h"
 #include "QmlObjectListModel.h"
 #include "Fact.h"
-
-Q_DECLARE_LOGGING_CATEGORY(GeoFenceControllerLog)
 
 class GeoFenceManager;
 class QGCFenceCircle;
@@ -44,6 +32,12 @@ public:
     // Radius of the "paramCircularFence" which is called the "Geofence Failsafe" in PX4 and the "Circular Geofence" on ArduPilot
     Q_PROPERTY(double               paramCircularFence      READ paramCircularFence                                 NOTIFY paramCircularFenceChanged)
 
+    /// true: firmware supports circles centered on the vehicle home position
+    Q_PROPERTY(bool homeCircleSupported READ homeCircleSupported NOTIFY homeCircleSupportedChanged)
+
+    /// true: at least one circle is centered on the vehicle home position
+    Q_PROPERTY(bool hasHomeCircle READ hasHomeCircle NOTIFY hasHomeCircleChanged)
+
     /// Add a new inclusion polygon to the fence
     ///     @param topLeft: Top left coordinate or map viewport
     ///     @param bottomRight: Bottom right left coordinate or map viewport
@@ -65,11 +59,9 @@ public:
     /// Clears the interactive bit from all fence items
     Q_INVOKABLE void clearAllInteractive(void);
 
-#ifdef QGC_UTM_ADAPTER
-    Q_INVOKABLE void loadFlightPlanData(void);
-#endif
-
     double  paramCircularFence  (void);
+    bool homeCircleSupported(void) const;
+    bool hasHomeCircle(void) const;
     Fact*   breachReturnAltitude(void) { return &_breachReturnAltitudeFact; }
 
     // Overrides from PlanElementController
@@ -99,14 +91,11 @@ signals:
     void editorQmlChanged               (QString editorQml);
     void loadComplete                   (void);
     void paramCircularFenceChanged      (void);
-
-#ifdef QGC_UTM_ADAPTER
-    void uploadFlagSent         (bool flag);
-    void polygonBoundarySent    (QList<QGeoCoordinate> coords);
-#endif
+    void homeCircleSupportedChanged(void);
+    void hasHomeCircleChanged(void);
 
 private slots:
-    void _polygonDirtyChanged       (bool dirty);
+    void _fenceListDirtyChanged     (bool dirty);
     void _setDirty                  (void);
     void _setFenceFromManager       (const QList<QGCFencePolygon>& polygons, const QList<QGCFenceCircle>&  circles);
     void _setReturnPointFromManager (QGeoCoordinate breachReturnPoint);
@@ -115,9 +104,11 @@ private slots:
     void _managerRemoveAllComplete  (bool error);
     void _parametersReady           (void);
     void _managerVehicleChanged      (Vehicle* managerVehicle);
+    void _updateHomeCircleCenters(void);
 
 private:
     void _init(void);
+    void _appendCircle(QGCFenceCircle* circle);
 
     Vehicle*            _managerVehicle =               nullptr;
     GeoFenceManager*    _geoFenceManager =              nullptr;

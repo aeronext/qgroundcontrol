@@ -1,20 +1,6 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
-
 #pragma once
 
 #include "VehicleComponent.h"
-
-/// @file
-///     @brief The FlightModes VehicleComponent is used to set the associated Flight Mode switches.
-///     @author Don Gagne <don@thegagnes.com>
 
 class FlightModesComponent : public VehicleComponent
 {
@@ -28,12 +14,18 @@ public:
     QString description(void) const final;
     QString iconResource(void) const final;
     QUrl setupSource(void) const final;
-    QUrl summaryQmlSource(void) const final;
+
+    QUrl summaryQmlSource(void) const final { return QUrl(); }
+
+    QList<VehicleSummaryItem> summaryItems() const final;
+    QStringList summaryChangedTriggerList() const final;
+    void setupTriggerSignals() final;
     bool requiresSetup() const final { return false; }
     bool setupComplete() const final { return true; }
     QStringList setupCompleteChangedTriggerList() const final { return QStringList(); }
 
 private:
-    const QString   _name;
-    QVariantList    _summaryItems;
+    QString _modeName(const QString& paramName) const;
+
+    const QString _name;
 };

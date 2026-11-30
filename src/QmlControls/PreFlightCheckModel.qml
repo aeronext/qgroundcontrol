@@ -1,29 +1,26 @@
-/****************************************************************************
- *
- * (c) 2009-2020 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 import QtQuick
 import QtQml.Models
 
 ObjectModel {
     id: _root
-    property bool enforceOrder: true
+    property bool enforceOrder: true    ///< true: a group stays locked until every group above it has passed
+    property bool prerequisitesPassed: true ///< false: locks every group until checks outside this model have passed
+
+    onPrerequisitesPassedChanged: updateGroupLocks()
 
     function reset() {
         for (var i=0; i<_root.count; i++) {
-            var group = _root.get(i)
-            group.reset()
-            if (enforceOrder) {
-                group.enabled = i === 0
-            } else {
-                group.enabled = true
-            }
-            group._checked = i === 0
+            _root.get(i).reset()
+        }
+        updateGroupLocks()
+    }
+
+    function updateGroupLocks() {
+        let previousGroupsPassed = true
+        for (let i = 0; i < _root.count; i++) {
+            const group = _root.get(i)
+            group.enabled = prerequisitesPassed && (!enforceOrder || previousGroupsPassed)
+            previousGroupsPassed = previousGroupsPassed && group.passed
         }
     }
 

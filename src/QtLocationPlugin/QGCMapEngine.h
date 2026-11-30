@@ -1,19 +1,7 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 #pragma once
 
-#include <QtCore/QLoggingCategory>
 #include <QtCore/QObject>
 #include <QtCore/QString>
-
-Q_DECLARE_LOGGING_CATEGORY(QGCMapEngineLog)
 
 class QGCMapTask;
 class QGCCacheWorker;
@@ -27,7 +15,23 @@ public:
     ~QGCMapEngine();
 
     void init(const QString &databasePath);
+
+    /// Initializes the engine with the application's tile cache database unless that already happened. Maps other
+    /// than QtLocation's (GeoMap) call this, since only a QtLocation map initializes the engine on its own.
+    void ensureInitialized();
     bool addTask(QGCMapTask *task);
+
+    /// Stops the cache worker thread and closes the database. Call before
+    /// QCoreApplication teardown when the engine was initialized outside the
+    /// normal QML map lifecycle (e.g. unit test runs).
+    void shutdown();
+
+    /// Final shutdown: shutdown(), then ignore later init() calls, so a map created during teardown
+    /// cannot reopen the database once the application object is gone.
+    void close();
+
+    /// close() on the application's engine, if one was created.
+    static void closeInstance();
 
     static QGCMapEngine *instance();
 
@@ -42,6 +46,7 @@ private:
     QGCCacheWorker *m_worker = nullptr;
     bool m_pruning = false;
     std::atomic<bool> m_initialized = false;
+    std::atomic<bool> m_closed = false;
 };
 
 extern QGCMapEngine *getQGCMapEngine();

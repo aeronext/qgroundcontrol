@@ -1,17 +1,26 @@
 {
-  "$schema": "https://json.schemastore.org/pyrightconfig.json",
+  "venvPath": "tools",
+  "venv": ".venv",
   "exclude": [
     "build",
-    "**/__pycache__"
+    "**/__pycache__",
+    "**/.venv",
+    "**/node_modules"
   ],
   "include": [
     "tools/**/*.py",
-    "test/**/*.py"
+    "test/**/*.py",
+    ".github/runner-images/**/*.py",
+    "deploy/**/*.py",
+    ".clusterfuzzlite/**/*.py"
   ],
-  "pythonVersion": "3.10",
+  "extraPaths": [
+    "tools"
+  ],
+  "pythonVersion": "3.12",
   "reportMissingImports": "warning",
   "reportMissingTypeStubs": false,
   "reportUnusedImport": "warning",
   "reportUnusedVariable": "warning",
-  "typeCheckingMode": "basic"
+  "typeCheckingMode": "standard"
 }

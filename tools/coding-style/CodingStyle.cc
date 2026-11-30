@@ -1,12 +1,3 @@
-/****************************************************************************
- *
- * (c) 2009-2025 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 // This is an example class c++ file which is used to describe the QGroundControl
 // coding style. In general almost everything in here has some coding style meaning.
 // Not all style choices are explained.
@@ -15,24 +6,25 @@
 
 #include "CodingStyle.h"
 
-#include <QtCore/QDebug>
-#include <QtCore/QFile>
-
 #include <algorithm>
 #include <cmath>
 #include <ranges>
+
+#include <QtCore/QDebug>
+#include <QtCore/QFile>
 
 #include "QGCApplication.h"
 #include "QGCLoggingCategory.h"
 #include "Vehicle.h"
 
-// Note how the Qt headers, System headers, and the QGroundControl headers above are kept in separate groups
+// Note how the System headers, Qt headers, and the QGroundControl headers above are kept in separate groups
 // with blank lines between them. Within each group, headers are sorted alphabetically.
 
 // Use QGC_LOGGING_CATEGORY instead of Q_LOGGING_CATEGORY for runtime log configuration support
 QGC_LOGGING_CATEGORY(CodingStyleLog, "Example.CodingStyle")
 
-CodingStyle::CodingStyle(QObject* parent) : QObject(parent)
+CodingStyle::CodingStyle(QObject* parent)
+    : QObject(parent)
 {
     // Constructor body - use member initializer list above for initialization
     _commonInit();
@@ -225,5 +217,18 @@ template <Numeric T>
 T clampValue(T value, T min, T max)
 {
     return std::clamp(value, min, max);
+}
+
+// Stream each value on its own line aligned under the first operand, and don't
+// repeat the function name in the message (the logging formatter already adds it).
+void exampleMultiValueLogging(uint8_t fromCompId, const QString& fromURI, const QString& toDir, const QString& fileName)
+{
+    // clang-format packs stream operands, so keep this layout by hand
+    // clang-format off
+    qCDebug(CodingStyleLog) << "fromCompId:" << fromCompId
+                            << "fromURI:" << fromURI
+                            << "toDir:" << toDir
+                            << "fileName:" << fileName;
+    // clang-format on
 }
 }  // anonymous namespace

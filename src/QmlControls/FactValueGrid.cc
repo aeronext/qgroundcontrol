@@ -1,37 +1,34 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
+#include "QmlObjectListModel.h"
 #include "FactValueGrid.h"
 #include "InstrumentValueData.h"
-#include "QGCApplication.h"
+#include "AppMessages.h"
 #include "QGCCorePlugin.h"
 #include "MultiVehicleManager.h"
 #include "Vehicle.h"
 
+#include <QtCore/QCoreApplication>
 #include <QtCore/QSettings>
 #include <QtCore/QDir>
 
-QStringList FactValueGrid::_iconNames;
+FactValueGridLayouts* FactValueGridLayouts::instance()
+{
+    static FactValueGridLayouts layouts;
+    return &layouts;
+}
 
-// Important: The indices of these strings must match the FactValueGrid::FontSize enum
-const QStringList FactValueGrid::_fontSizeNames = {
-    QT_TRANSLATE_NOOP("FactValueGrid", "Default"),
-    QT_TRANSLATE_NOOP("FactValueGrid", "Small"),
-    QT_TRANSLATE_NOOP("FactValueGrid", "Medium"),
-    QT_TRANSLATE_NOOP("FactValueGrid", "Large"),
-};
+QStringList FactValueGrid::_iconNames;
 
 QList<FactValueGrid*> FactValueGrid::_vehicleCardInstanceList;
 
 FactValueGrid::FactValueGrid(QQuickItem* parent)
     : QQuickItem(parent)
-    , _columns  (new QmlObjectListModel(this))
+    , _columns      (new QmlObjectListModel(this))
+    , _fontSizeNames({
+        QCoreApplication::translate("FactValueGrid", "Default"),
+        QCoreApplication::translate("FactValueGrid", "Small"),
+        QCoreApplication::translate("FactValueGrid", "Medium"),
+        QCoreApplication::translate("FactValueGrid", "Large"),
+    })
 {
     if (_iconNames.isEmpty()) {
         QDir iconDir(":/InstrumentValueIcons/");
@@ -58,6 +55,36 @@ void FactValueGrid::componentComplete(void)
         }
         _initForNewVehicle(_activeVehicle);
     }
+}
+
+QList<FactValueGrid::LayoutFact> FactValueGrid::layoutFacts(const QString& settingsGroup)
+{
+    MultiVehicleManager* const multiVehicleManager = MultiVehicleManager::instance();
+    Vehicle* vehicle = multiVehicleManager->activeVehicle();
+    if (!vehicle) {
+        vehicle = multiVehicleManager->offlineEditingVehicle();
+    }
+    if (!vehicle) {
+        return {};
+    }
+
+    // A layout loads into a grid, which the core plugin fills with the defaults: one that is never shown.
+    FactValueGrid grid;
+    grid._settingsGroup = settingsGroup;
+    grid._activeVehicle = vehicle;
+    grid._resetFromSettings();
+
+    QList<LayoutFact> facts;
+    for (int colIndex = 0; colIndex < grid._columns->count(); colIndex++) {
+        const QmlObjectListModel* const column = grid._columns->value<const QmlObjectListModel*>(colIndex);
+        for (int rowIndex = 0; rowIndex < column->count(); rowIndex++) {
+            const InstrumentValueData* const value = column->value<InstrumentValueData*>(rowIndex);
+            if (value->fact()) {
+                facts.append({value->factGroupName(), value->factName()});
+            }
+        }
+    }
+    return facts;
 }
 
 void FactValueGrid::_initForNewVehicle(Vehicle* vehicle)
@@ -99,7 +126,7 @@ FactValueGrid::~FactValueGrid()
     _vehicleCardInstanceList.removeAll(this);
 }
 
-QGCMAVLink::VehicleClass_t FactValueGrid::vehicleClass(void) const
+QGCMAVLinkTypes::VehicleClass_t FactValueGrid::vehicleClass(void) const
 {
     return QGCMAVLink::vehicleClass(currentVehicle()->vehicleType());
 }
@@ -285,15 +312,17 @@ void FactValueGrid::_saveSettings(void)
         settings.setArrayIndex(colIndex);
         settings.beginWriteArray(_rowsKey);
 
-        for (int colIndex=0; colIndex<columns->count(); colIndex++) {
-            InstrumentValueData* value = columns->value<InstrumentValueData*>(colIndex);
-            settings.setArrayIndex(colIndex);
+        for (int rowIndex=0; rowIndex<columns->count(); rowIndex++) {
+            InstrumentValueData* value = columns->value<InstrumentValueData*>(rowIndex);
+            settings.setArrayIndex(rowIndex);
             _saveValueData(settings, value);
         }
 
         settings.endArray();
     }
     settings.endArray();
+
+    emit FactValueGridLayouts::instance() -> saved(_settingsGroup);
 
     // If this settings change was set from a Vehicle card, this makes so the changes are
     // immediately applied to the other Vehicle cards.
@@ -329,7 +358,7 @@ void FactValueGrid::_resetFromSettings(void)
 
         int version = settings.value(_versionKey, 0).toInt();
         if (version != 1) {
-            qgcApp()->showAppMessage(tr("Settings version %1 for %2 is not supported. Setup will be reset to defaults.").arg(version).arg(_settingsGroup), tr("Load Settings"));
+            QGC::showAppMessage(tr("Settings version %1 for %2 is not supported. Setup will be reset to defaults.").arg(version).arg(_settingsGroup), tr("Load Settings"));
             settings.remove("");
             QGCCorePlugin::instance()->factValueGridCreateDefaultSettings(this);
         }

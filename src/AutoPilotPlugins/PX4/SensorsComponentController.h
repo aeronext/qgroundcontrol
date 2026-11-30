@@ -1,27 +1,12 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
-
-/// @file
-///     @author Don Gagne <don@thegagnes.com>
-
 #pragma once
 
-#include <QtQuick/QQuickItem>
-#include <QtCore/QLoggingCategory>
+#include <QtCore/QTimer>
 #include <QtQmlIntegration/QtQmlIntegration>
 
 #include "FactPanelController.h"
 
-Q_DECLARE_LOGGING_CATEGORY(SensorsComponentControllerLog)
-
-/// Sensors Component MVC Controller for SensorsComponent.qml.
+/// \brief Sensors Component MVC Controller for SensorsComponent.qml.
+///
 class SensorsComponentController : public FactPanelController
 {
     Q_OBJECT
@@ -29,26 +14,60 @@ class SensorsComponentController : public FactPanelController
 public:
     SensorsComponentController(void);
 
-    Q_PROPERTY(QQuickItem* statusLog MEMBER _statusLog)
-    Q_PROPERTY(QQuickItem* progressBar MEMBER _progressBar)
+    /// Calibration state of a single orientation side shown in the preview.
+    /// Values must stay in sync with the VehicleRotationCal.CalState QML enum.
+    enum SideCalState {
+        SideCalStateIdle,       ///< No calibration data to show (neutral preview)
+        SideCalStateIncomplete, ///< Calibration running, side not yet calibrated
+        SideCalStateInProgress, ///< Side actively being calibrated
+        SideCalStateCompleted   ///< Side calibration complete
+    };
+    Q_ENUM(SideCalState)
 
-    Q_PROPERTY(QQuickItem* compassButton MEMBER _compassButton)
-    Q_PROPERTY(QQuickItem* gyroButton MEMBER _gyroButton)
-    Q_PROPERTY(QQuickItem* accelButton MEMBER _accelButton)
-    Q_PROPERTY(QQuickItem* airspeedButton MEMBER _airspeedButton)
-    Q_PROPERTY(QQuickItem* levelButton MEMBER _levelButton)
-    Q_PROPERTY(QQuickItem* cancelButton MEMBER _cancelButton)
-    Q_PROPERTY(QQuickItem* setOrientationsButton MEMBER _setOrientationsButton)
-    Q_PROPERTY(QQuickItem* orientationCalAreaHelpText MEMBER _orientationCalAreaHelpText)
+    /// Calibration which is running through the firmware's [cal] message protocol
+    enum ActiveCalibration
+    {
+        ActiveCalibrationNone,
+        ActiveCalibrationCompass,
+        ActiveCalibrationGyro,
+        ActiveCalibrationAccel,
+        ActiveCalibrationLevel,
+        ActiveCalibrationAirspeed,
+        ActiveCalibrationBaro
+    };
+    Q_ENUM(ActiveCalibration)
+
+    /// How the last calibration which the page shows in its panel ended
+    enum CalibrationResult
+    {
+        CalibrationResultNone,  ///< Running, cancelled, or none has run
+        CalibrationResultSuccess,
+        CalibrationResultFailed
+    };
+    Q_ENUM(CalibrationResult)
+
+    Q_PROPERTY(ActiveCalibration activeCalibration READ activeCalibration NOTIFY calibrationActiveChanged)
+
+    /// What the firmware has logged during the calibration, one message per line
+    Q_PROPERTY(QString calibrationLog READ calibrationLog NOTIFY calibrationLogChanged)
+    Q_PROPERTY(CalibrationResult calibrationResult READ calibrationResult NOTIFY calibrationResultChanged)
+    /// The firmware's reason for a failed calibration, empty otherwise
+    Q_PROPERTY(QString calibrationFailureText READ calibrationFailureText NOTIFY calibrationResultChanged)
+    /// True after the vehicle was put on a side which is already calibrated, until another side is detected
+    Q_PROPERTY(bool sideAlreadyDone MEMBER _sideAlreadyDone NOTIFY orientationCalSidesStateChanged)
+    Q_PROPERTY(bool calibrationActive READ calibrationActive NOTIFY calibrationActiveChanged)
+    /// 0 to 1, as reported by the firmware's progress messages
+    Q_PROPERTY(double calibrationProgress READ calibrationProgress NOTIFY calibrationProgressChanged)
+    Q_PROPERTY(bool magCalInProgress MEMBER _magCalInProgress NOTIFY calibrationActiveChanged)
 
     Q_PROPERTY(bool showOrientationCalArea MEMBER _showOrientationCalArea NOTIFY showOrientationCalAreaChanged)
 
-    Q_PROPERTY(bool orientationCalDownSideDone MEMBER _orientationCalDownSideDone NOTIFY orientationCalSidesDoneChanged)
-    Q_PROPERTY(bool orientationCalUpsideDownSideDone MEMBER _orientationCalUpsideDownSideDone NOTIFY orientationCalSidesDoneChanged)
-    Q_PROPERTY(bool orientationCalLeftSideDone MEMBER _orientationCalLeftSideDone NOTIFY orientationCalSidesDoneChanged)
-    Q_PROPERTY(bool orientationCalRightSideDone MEMBER _orientationCalRightSideDone NOTIFY orientationCalSidesDoneChanged)
-    Q_PROPERTY(bool orientationCalNoseDownSideDone MEMBER _orientationCalNoseDownSideDone NOTIFY orientationCalSidesDoneChanged)
-    Q_PROPERTY(bool orientationCalTailDownSideDone MEMBER _orientationCalTailDownSideDone NOTIFY orientationCalSidesDoneChanged)
+    Q_PROPERTY(SideCalState orientationCalDownSideState MEMBER _orientationCalDownSideState NOTIFY orientationCalSidesStateChanged)
+    Q_PROPERTY(SideCalState orientationCalUpsideDownSideState MEMBER _orientationCalUpsideDownSideState NOTIFY orientationCalSidesStateChanged)
+    Q_PROPERTY(SideCalState orientationCalLeftSideState MEMBER _orientationCalLeftSideState NOTIFY orientationCalSidesStateChanged)
+    Q_PROPERTY(SideCalState orientationCalRightSideState MEMBER _orientationCalRightSideState NOTIFY orientationCalSidesStateChanged)
+    Q_PROPERTY(SideCalState orientationCalNoseDownSideState MEMBER _orientationCalNoseDownSideState NOTIFY orientationCalSidesStateChanged)
+    Q_PROPERTY(SideCalState orientationCalTailDownSideState MEMBER _orientationCalTailDownSideState NOTIFY orientationCalSidesStateChanged)
 
     Q_PROPERTY(bool orientationCalDownSideVisible MEMBER _orientationCalDownSideVisible NOTIFY orientationCalSidesVisibleChanged)
     Q_PROPERTY(bool orientationCalUpsideDownSideVisible MEMBER _orientationCalUpsideDownSideVisible NOTIFY orientationCalSidesVisibleChanged)
@@ -57,53 +76,91 @@ public:
     Q_PROPERTY(bool orientationCalNoseDownSideVisible MEMBER _orientationCalNoseDownSideVisible NOTIFY orientationCalSidesVisibleChanged)
     Q_PROPERTY(bool orientationCalTailDownSideVisible MEMBER _orientationCalTailDownSideVisible NOTIFY orientationCalSidesVisibleChanged)
 
-    Q_PROPERTY(bool orientationCalDownSideInProgress MEMBER _orientationCalDownSideInProgress NOTIFY orientationCalSidesInProgressChanged)
-    Q_PROPERTY(bool orientationCalUpsideDownSideInProgress MEMBER _orientationCalUpsideDownSideInProgress NOTIFY orientationCalSidesInProgressChanged)
-    Q_PROPERTY(bool orientationCalLeftSideInProgress MEMBER _orientationCalLeftSideInProgress NOTIFY orientationCalSidesInProgressChanged)
-    Q_PROPERTY(bool orientationCalRightSideInProgress MEMBER _orientationCalRightSideInProgress NOTIFY orientationCalSidesInProgressChanged)
-    Q_PROPERTY(bool orientationCalNoseDownSideInProgress MEMBER _orientationCalNoseDownSideInProgress NOTIFY orientationCalSidesInProgressChanged)
-    Q_PROPERTY(bool orientationCalTailDownSideInProgress MEMBER _orientationCalTailDownSideInProgress NOTIFY orientationCalSidesInProgressChanged)
-
-    Q_PROPERTY(bool orientationCalDownSideRotate MEMBER _orientationCalDownSideRotate NOTIFY orientationCalSidesRotateChanged)
-    Q_PROPERTY(bool orientationCalUpsideDownSideRotate MEMBER _orientationCalUpsideDownSideRotate NOTIFY orientationCalSidesRotateChanged)
-    Q_PROPERTY(bool orientationCalLeftSideRotate MEMBER _orientationCalLeftSideRotate NOTIFY orientationCalSidesRotateChanged)
-    Q_PROPERTY(bool orientationCalRightSideRotate MEMBER _orientationCalRightSideRotate NOTIFY orientationCalSidesRotateChanged)
-    Q_PROPERTY(bool orientationCalNoseDownSideRotate MEMBER _orientationCalNoseDownSideRotate NOTIFY orientationCalSidesRotateChanged)
-    Q_PROPERTY(bool orientationCalTailDownSideRotate MEMBER _orientationCalTailDownSideRotate NOTIFY orientationCalSidesRotateChanged)
-
     Q_PROPERTY(bool waitingForCancel MEMBER _waitingForCancel NOTIFY waitingForCancelChanged)
+    /// True from the large vehicle calibration request until its result
+    Q_PROPERTY(bool largeVehicleCalibrationPending READ largeVehicleCalibrationPending NOTIFY
+                   largeVehicleCalibrationPendingChanged)
 
     Q_INVOKABLE void calibrateCompass(void);
     Q_INVOKABLE void calibrateGyro(void);
     Q_INVOKABLE void calibrateAccel(void);
     Q_INVOKABLE void calibrateLevel(void);
     Q_INVOKABLE void calibrateAirspeed(void);
+    Q_INVOKABLE void calibrateBaro(void);
+    /// For vehicles too large to rotate: offsets only, from a known heading and the vehicle's GPS position.
+    /// largeVehicleCalibrationFinished is emitted when the firmware reports the result.
+    Q_INVOKABLE void calibrateCompassLargeVehicle(double headingDegrees);
     Q_INVOKABLE void cancelCalibration(void);
     Q_INVOKABLE bool usingUDPLink(void);
     Q_INVOKABLE void resetFactoryParameters();
+    /// Chip and bus of a CAL_*_ID device ID parameter value, empty when the ID is not set
+    Q_INVOKABLE QString deviceDescription(int deviceId) const;
+
+    bool calibrationActive() const { return activeCalibration() != ActiveCalibrationNone; }
+
+    bool largeVehicleCalibrationPending() const { return _largeVehicleCalibrationPending; }
+
+    double calibrationProgress() const { return _calibrationProgress; }
+
+    QString calibrationLog() const { return _calibrationLog; }
+
+    CalibrationResult calibrationResult() const { return _calibrationResult; }
+
+    QString calibrationFailureText() const { return _calibrationFailureText; }
+
+    ActiveCalibration activeCalibration() const;
+
+    enum class LargeVehicleCalibrationResult
+    {
+        Pending,  ///< Not a result message
+        Succeeded,
+        Failed
+    };
+
+    /// What a status text from the vehicle says about the outcome of a large vehicle compass calibration
+    static LargeVehicleCalibrationResult largeVehicleCalibrationResult(const QString& text);
+
+    /// Why the large vehicle compass calibration command failed, from the failureCode of Vehicle::mavCommandResult
+    static QString largeVehicleCommandFailureText(int failureCode);
 
 signals:
     void showGyroCalAreaChanged(void);
     void showOrientationCalAreaChanged(void);
-    void orientationCalSidesDoneChanged(void);
+    void orientationCalSidesStateChanged(void);
     void orientationCalSidesVisibleChanged(void);
-    void orientationCalSidesInProgressChanged(void);
-    void orientationCalSidesRotateChanged(void);
-    void resetStatusTextArea(void);
+    void calibrationLogChanged(void);
+    void calibrationResultChanged(void);
     void waitingForCancelChanged(void);
     void magCalComplete(void);
+    void calibrationActiveChanged(void);
+    void calibrationProgressChanged(void);
+    /// A gyroscope, barometer or level horizon calibration finished. message is the firmware's failure text, empty on
+    /// success.
+    void inlineCalibrationFinished(bool success, const QString& message);
+    /// success is false when the firmware reported a failure, message is its text
+    void largeVehicleCalibrationFinished(bool success, const QString& message);
+    void largeVehicleCalibrationPendingChanged(void);
 
 private slots:
-    void _handleUASTextMessage(int uasId, int compId, int severity, QString text, const QString &description);
+    void _handleUASTextMessage(quint32 uasId, int compId, int severity, QString text, const QString& description);
+    void _handleLargeVehicleCalibrationMessage(quint32 uasId, int compId, int severity, QString text,
+                                               const QString& description);
+    void _handleLargeVehicleCommandResult(quint32 vehicleId, int targetComponent, int command, int ackResult,
+                                          int failureCode);
+    void _largeVehicleCalibrationTimedOut(void);
     void _handleParametersReset(bool success);
 
 private:
     void _startLogCalibration(void);
     void _startVisualCalibration(void);
+    void _setCalibrationProgress(double progress);
     void _appendStatusLog(const QString& text);
     void _refreshParams(void);
+    void _watchLargeVehicleCalibration(void);
+    void _stopWatchingLargeVehicleCalibration(void);
+    void _setLargeVehicleCalibrationPending(bool pending);
     void _hideAllCalAreas(void);
-    void _resetInternalState(void);
+    void _setAllSidesState(SideCalState state);
 
     enum StopCalibrationCode {
         StopCalibrationSuccess,
@@ -113,17 +170,7 @@ private:
     void _stopCalibration(StopCalibrationCode code);
 
     void _updateAndEmitShowOrientationCalArea(bool show);
-
-    QQuickItem* _statusLog;
-    QQuickItem* _progressBar;
-    QQuickItem* _compassButton;
-    QQuickItem* _gyroButton;
-    QQuickItem* _accelButton;
-    QQuickItem* _airspeedButton;
-    QQuickItem* _levelButton;
-    QQuickItem* _cancelButton;
-    QQuickItem* _setOrientationsButton;
-    QQuickItem* _orientationCalAreaHelpText;
+    void _setCalibrationResult(CalibrationResult result);
 
     bool _showGyroCalArea;
     bool _showOrientationCalArea;
@@ -133,13 +180,7 @@ private:
     bool _accelCalInProgress;
     bool _airspeedCalInProgress;
     bool _levelCalInProgress;
-
-    bool _orientationCalDownSideDone;
-    bool _orientationCalUpsideDownSideDone;
-    bool _orientationCalLeftSideDone;
-    bool _orientationCalRightSideDone;
-    bool _orientationCalNoseDownSideDone;
-    bool _orientationCalTailDownSideDone;
+    bool _baroCalInProgress;
 
     bool _orientationCalDownSideVisible;
     bool _orientationCalUpsideDownSideVisible;
@@ -148,22 +189,24 @@ private:
     bool _orientationCalNoseDownSideVisible;
     bool _orientationCalTailDownSideVisible;
 
-    bool _orientationCalDownSideInProgress;
-    bool _orientationCalUpsideDownSideInProgress;
-    bool _orientationCalLeftSideInProgress;
-    bool _orientationCalRightSideInProgress;
-    bool _orientationCalNoseDownSideInProgress;
-    bool _orientationCalTailDownSideInProgress;
-
-    bool _orientationCalDownSideRotate;
-    bool _orientationCalUpsideDownSideRotate;
-    bool _orientationCalLeftSideRotate;
-    bool _orientationCalRightSideRotate;
-    bool _orientationCalNoseDownSideRotate;
-    bool _orientationCalTailDownSideRotate;
+    SideCalState _orientationCalDownSideState;
+    SideCalState _orientationCalUpsideDownSideState;
+    SideCalState _orientationCalLeftSideState;
+    SideCalState _orientationCalRightSideState;
+    SideCalState _orientationCalNoseDownSideState;
+    SideCalState _orientationCalTailDownSideState;
 
     bool _unknownFirmwareVersion;
     bool _waitingForCancel;
+    bool _sideAlreadyDone = false;
+    QString _calibrationLog;
+    CalibrationResult _calibrationResult = CalibrationResultNone;
+    QString _calibrationFailureText;
+    QString _calibrationDetail;  ///< Last plain message the firmware logged, which gives the reason for a failure
+    double _calibrationProgress = 0;
 
     static const int _supportedFirmwareCalVersion = 2;
+    QTimer _largeVehicleCalibrationTimer;
+    bool _largeVehicleCalibrationPending = false;
+    static constexpr int _largeVehicleCalibrationTimeoutMs = 5000;
 };

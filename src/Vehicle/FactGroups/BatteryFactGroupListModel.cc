@@ -1,13 +1,5 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 #include "BatteryFactGroupListModel.h"
+#include "MAVLinkLib.h"
 
 BatteryFactGroupListModel::BatteryFactGroupListModel(QObject* parent)
     : FactGroupListModel("battery", parent)
@@ -88,7 +80,7 @@ void BatteryFactGroup::handleMessage(Vehicle *vehicle, const mavlink_message_t &
     }
 }
 
-void BatteryFactGroup::_handleHighLatency(Vehicle *vehicle, const mavlink_message_t &message)
+void BatteryFactGroup::_handleHighLatency(Vehicle * /*vehicle*/, const mavlink_message_t &message)
 {
     mavlink_high_latency_t highLatency{};
     mavlink_msg_high_latency_decode(&message, &highLatency);
@@ -98,7 +90,7 @@ void BatteryFactGroup::_handleHighLatency(Vehicle *vehicle, const mavlink_messag
     _setTelemetryAvailable(true);
 }
 
-void BatteryFactGroup::_handleHighLatency2(Vehicle *vehicle, const mavlink_message_t &message)
+void BatteryFactGroup::_handleHighLatency2(Vehicle * /*vehicle*/, const mavlink_message_t &message)
 {
     mavlink_high_latency2_t highLatency2{};
     mavlink_msg_high_latency2_decode(&message, &highLatency2);
@@ -108,7 +100,7 @@ void BatteryFactGroup::_handleHighLatency2(Vehicle *vehicle, const mavlink_messa
     _setTelemetryAvailable(true);
 }
 
-void BatteryFactGroup::_handleBatteryStatus(Vehicle *vehicle, const mavlink_message_t &message)
+void BatteryFactGroup::_handleBatteryStatus(Vehicle * /*vehicle*/, const mavlink_message_t &message)
 {
     mavlink_battery_status_t batteryStatus{};
     mavlink_msg_battery_status_decode(&message, &batteryStatus);
@@ -119,6 +111,7 @@ void BatteryFactGroup::_handleBatteryStatus(Vehicle *vehicle, const mavlink_mess
     }
 
     double totalVoltage = qQNaN();
+    int baseCellCount = 0;
     for (int i = 0; i < 10; i++) {
         const double cellVoltage = ((batteryStatus.voltages[i] == UINT16_MAX)) ? qQNaN() : (static_cast<double>(batteryStatus.voltages[i]) / 1000.0);
         if (qIsNaN(cellVoltage)) {
@@ -129,10 +122,15 @@ void BatteryFactGroup::_handleBatteryStatus(Vehicle *vehicle, const mavlink_mess
         } else {
             totalVoltage += cellVoltage;
         }
+        baseCellCount++;
     }
 
-    for (int i = 0; i < 4; i++) {
-        const double cellVoltage = ((batteryStatus.voltages_ext[i] == 0)) ? qQNaN() : (static_cast<double>(batteryStatus.voltages_ext[i]) / 1000.0);
+    // Cells 11-14 are only valid when all 10 base cells are populated
+    for (int i = 0; (baseCellCount == 10) && (i < 4); i++) {
+        const double cellVoltage =
+            ((batteryStatus.voltages_ext[i] == 0) || (batteryStatus.voltages_ext[i] == UINT16_MAX))
+                ? qQNaN()
+                : (static_cast<double>(batteryStatus.voltages_ext[i]) / 1000.0);
         if (qIsNaN(cellVoltage)) {
             break;
         }

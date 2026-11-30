@@ -1,14 +1,3 @@
-/****************************************************************************
- *
- * (c) 2009-2019 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- * @file
- *   @author Gus Grubba <gus@auterion.com>
- */
-
 import QtQuick
 import QtQuick.Controls
 
@@ -41,6 +30,6 @@ Item {
         fillMode:           Image.PreserveAspectFit
         anchors.fill:       parent
         sourceSize.height:  size
-        color:              qgcPal.text
+        color:              qgcPal.textPrimary
     }
 }

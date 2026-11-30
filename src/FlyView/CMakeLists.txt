@@ -5,7 +5,8 @@
 
 qt_add_library(FlyViewModule STATIC)
 
-qt_add_qml_module(FlyViewModule
+qt_add_qml_module(
+    FlyViewModule
     URI QGroundControl.FlyView
     VERSION 1.0
     RESOURCE_PREFIX /qml
@@ -13,11 +14,6 @@ qt_add_qml_module(FlyViewModule
         CustomGuidedActionsController.qml
         DefaultChecklist.qml
         FixedWingChecklist.qml
-        FlightDisplayViewDummy.qml
-        FlightDisplayViewGStreamer.qml
-        FlightDisplayViewQtMultimedia.qml
-        FlightDisplayViewUVC.qml
-        FlightDisplayViewVideo.qml
         FlyView.qml
         FlyViewAdditionalActionsButton.qml
         FlyViewAdditionalActionsList.qml
@@ -25,13 +21,18 @@ qt_add_qml_module(FlyViewModule
         FlyViewAdditionalCustomActionsList.qml
         FlyViewBottomRightRowLayout.qml
         FlyViewCustomLayer.qml
-        FlyViewInsetViewer.qml
+        FlyViewGeoMap.qml
+        FlyViewGeoMapAdapter.qml
+        FlyViewGeoMapChrome.qml
+        FlyViewGeoProximityRadar.qml
         FlyViewInstrumentPanel.qml
         FlyViewGripperButton.qml
         FlyViewGripperDropPanel.qml
         FlyViewMap.qml
+        FlyViewMapClickDropPanel.qml
         FlyViewMissionCompleteDialog.qml
-        FlyViewPreFlightChecklistPopup.qml
+        FlyViewOccluders.qml
+        FlyViewOccluderViewer.qml
         FlyViewToolStrip.qml
         FlyViewToolStripActionList.qml
         FlyViewTopRightColumnLayout.qml
@@ -54,19 +55,39 @@ qt_add_qml_module(FlyViewModule
         OnScreenGimbalController.qml
         PreFlightBatteryCheck.qml
         PreFlightCheckList.qml
-        PreFlightCheckListShowAction.qml
         PreFlightGPSCheck.qml
         PreFlightRCCheck.qml
         PreFlightSensorsHealthCheck.qml
         PreFlightSoundCheck.qml
+        PreVehicleCheckList.qml
+        PreVehicleChecks.qml
         ProximityRadarValues.qml
         ProximityRadarVideoView.qml
-        QGCVideoBackground.qml
         RoverChecklist.qml
         SubChecklist.qml
         TelemetryValuesBar.qml
         TerrainProgress.qml
         VehicleWarnings.qml
         VirtualJoystick.qml
+        VTOLChecklist.qml
     NO_PLUGIN
+)
+
+qt_add_resources(
+    FlyViewModule flyview_resources
+    PREFIX "/res"
+    BASE "${CMAKE_SOURCE_DIR}/resources"
+    FILES
+        "${CMAKE_SOURCE_DIR}/resources/Gripper.svg"
+        "${CMAKE_SOURCE_DIR}/resources/land.svg"
+        "${CMAKE_SOURCE_DIR}/resources/NoVideoBackground.jpg"
+        "${CMAKE_SOURCE_DIR}/resources/pause-mission.svg"
+)
+
+qt_add_resources(
+    FlyViewModule flyview_qmlimages
+    PREFIX "/qmlimages"
+    BASE "${CMAKE_SOURCE_DIR}/resources"
+    FILES
+        "${CMAKE_SOURCE_DIR}/resources/check.svg"
 )

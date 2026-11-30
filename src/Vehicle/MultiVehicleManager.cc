@@ -1,26 +1,19 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 #include "MultiVehicleManager.h"
-#include "MAVLinkProtocol.h"
-#include "QGCApplication.h"
-#include "ParameterManager.h"
-#include "SettingsManager.h"
-#include "MavlinkSettings.h"
+
+#include "AppMessages.h"
 #include "FirmwareUpgradeSettings.h"
+#include "LinkInterface.h"
+#include "LinkManager.h"
+#include "MAVLinkLib.h"
+#include "MAVLinkProtocol.h"
+#include "MavlinkSettings.h"
+#include "ParameterManager.h"
 #include "QGCCorePlugin.h"
 #include "QGCOptions.h"
-#include "LinkManager.h"
+#include "QmlObjectListModel.h"
+#include "SettingsManager.h"
 #include "Vehicle.h"
 #include "VehicleLinkManager.h"
-#include "LinkInterface.h"
-#include "QmlObjectListModel.h"
 #ifdef Q_OS_IOS
 #include "MobileScreenMgr.h"
 #elif defined(Q_OS_ANDROID)
@@ -42,8 +35,6 @@ MultiVehicleManager::MultiVehicleManager(QObject *parent)
     , _selectedVehicles(new QmlObjectListModel(this))
 {
     qCDebug(MultiVehicleManagerLog) << this;
-
-    (void) qRegisterMetaType<Vehicle::MavCmdResultFailureCode_t>("MavCmdResultFailureCode_t");
 }
 
 MultiVehicleManager::~MultiVehicleManager()
@@ -74,7 +65,8 @@ void MultiVehicleManager::init()
     _initialized = true;
 }
 
-void MultiVehicleManager::_vehicleHeartbeatInfo(LinkInterface* link, int vehicleId, int componentId, int vehicleFirmwareType, int vehicleType)
+void MultiVehicleManager::_vehicleHeartbeatInfo(LinkInterface* link, quint32 vehicleId, int componentId,
+                                                int vehicleFirmwareType, int vehicleType)
 {
     if (componentId != MAV_COMP_ID_AUTOPILOT1) {
         // Don't create vehicles for components other than the autopilot
@@ -87,14 +79,12 @@ void MultiVehicleManager::_vehicleHeartbeatInfo(LinkInterface* link, int vehicle
         return;
     }
 
-#ifndef QGC_NO_ARDUPILOT_DIALECT
     // When you flash a new ArduCopter it does not set a FRAME_CLASS for some reason. This is the only ArduPilot variant which
     // works this way. Because of this the vehicle type is not known at first connection. In order to make QGC work reasonably
     // we assume ArduCopter for this case.
     if ((vehicleType == MAV_TYPE_GENERIC) && (vehicleFirmwareType == MAV_AUTOPILOT_ARDUPILOTMEGA)) {
         vehicleType = MAV_TYPE_QUADROTOR;
     }
-#endif
 
     switch (vehicleType) {
     case MAV_TYPE_GCS:
@@ -123,7 +113,7 @@ void MultiVehicleManager::_vehicleHeartbeatInfo(LinkInterface* link, int vehicle
                                     << vehicleType;
 
     if (vehicleId == MAVLinkProtocol::instance()->getSystemId()) {
-        qgcApp()->showAppMessage(tr("Warning: A vehicle is using the same system id as %1: %2").arg(QCoreApplication::applicationName()).arg(vehicleId));
+        QGC::showAppMessage(tr("Warning: A vehicle is using the same system id as %1: %2").arg(QCoreApplication::applicationName()).arg(vehicleId));
     }
 
     Vehicle *const vehicle = new Vehicle(link, vehicleId, componentId, (MAV_AUTOPILOT)vehicleFirmwareType, (MAV_TYPE)vehicleType, this);
@@ -140,7 +130,7 @@ void MultiVehicleManager::_vehicleHeartbeatInfo(LinkInterface* link, int vehicle
     emit vehicleAdded(vehicle);
 
     if (_vehicles->count() > 1) {
-        qgcApp()->showAppMessage(tr("Connected to Vehicle %1").arg(vehicleId));
+        QGC::showAppMessage(tr("Connected to Vehicle %1").arg(vehicleId));
     } else {
         setActiveVehicle(vehicle);
     }
@@ -148,11 +138,12 @@ void MultiVehicleManager::_vehicleHeartbeatInfo(LinkInterface* link, int vehicle
 #if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
     if (_vehicles->count() == 1) {
         qCDebug(MultiVehicleManagerLog) << "keepScreenOn";
-        #if defined(Q_OS_ANDROID)
-            AndroidInterface::setKeepScreenOn(true);
-        #elif defined(Q_OS_IOS)
-            MobileScreenMgr::setKeepScreenOn(true);
-        #endif
+#if defined(Q_OS_ANDROID)
+        AndroidInterface::setKeepScreenOn(true);
+        AndroidInterface::setBackgroundWork(AndroidInterface::BackgroundWork::VehicleLink, true);
+#elif defined(Q_OS_IOS)
+        MobileScreenMgr::setKeepScreenOn(true);
+#endif
     }
 #endif
 }
@@ -184,11 +175,12 @@ void MultiVehicleManager::_deleteVehiclePhase1(Vehicle *vehicle)
 #if defined(Q_OS_ANDROID) || defined (Q_OS_IOS)
     if (_vehicles->count() == 0) {
         qCDebug(MultiVehicleManagerLog) << "restoreScreenOn";
-        #if defined(Q_OS_ANDROID)
-            AndroidInterface::setKeepScreenOn(false);
-        #elif defined(Q_OS_IOS)
-            MobileScreenMgr::setKeepScreenOn(false);
-        #endif
+#if defined(Q_OS_ANDROID)
+        AndroidInterface::setKeepScreenOn(false);
+        AndroidInterface::setBackgroundWork(AndroidInterface::BackgroundWork::VehicleLink, false);
+#elif defined(Q_OS_IOS)
+        MobileScreenMgr::setKeepScreenOn(false);
+#endif
     }
 #endif
 
@@ -282,7 +274,7 @@ void MultiVehicleManager::_sendGCSHeartbeat()
     }
 
     const QList<SharedLinkInterfacePtr> sharedLinks = LinkManager::instance()->links();
-    for (const SharedLinkInterfacePtr link: sharedLinks) {
+    for (const SharedLinkInterfacePtr &link: sharedLinks) {
         if (!link->isConnected()) {
             continue;
         }
@@ -305,13 +297,11 @@ void MultiVehicleManager::_sendGCSHeartbeat()
             MAV_STATE_ACTIVE
         );
 
-        uint8_t buffer[MAVLINK_MAX_PACKET_LEN];
-        const uint16_t len = mavlink_msg_to_send_buffer(buffer, &message);
-        (void) link->writeBytesThreadSafe(reinterpret_cast<const char*>(buffer), len);
+        link->sendMessageThreadSafe(message);
     }
 }
 
-void MultiVehicleManager::selectVehicle(int vehicleId)
+void MultiVehicleManager::selectVehicle(quint32 vehicleId)
 {
     if(!_vehicleSelected(vehicleId)) {
         Vehicle *const vehicle = getVehicleById(vehicleId);
@@ -320,7 +310,7 @@ void MultiVehicleManager::selectVehicle(int vehicleId)
     }
 }
 
-void MultiVehicleManager::deselectVehicle(int vehicleId)
+void MultiVehicleManager::deselectVehicle(quint32 vehicleId)
 {
     for (int i = 0; i < _selectedVehicles->count(); i++) {
         Vehicle *const vehicle = qobject_cast<Vehicle*>(_selectedVehicles->get(i));
@@ -336,7 +326,7 @@ void MultiVehicleManager::deselectAllVehicles()
     _selectedVehicles->clear();
 }
 
-bool MultiVehicleManager::_vehicleSelected(int vehicleId)
+bool MultiVehicleManager::_vehicleSelected(quint32 vehicleId)
 {
     for (int i = 0; i < _selectedVehicles->count(); i++) {
         Vehicle *const vehicle = qobject_cast<Vehicle*>(_selectedVehicles->get(i));
@@ -347,7 +337,7 @@ bool MultiVehicleManager::_vehicleSelected(int vehicleId)
     return false;
 }
 
-Vehicle *MultiVehicleManager::getVehicleById(int vehicleId) const
+Vehicle* MultiVehicleManager::getVehicleById(quint32 vehicleId) const
 {
     for (int i = 0; i < _vehicles->count(); i++) {
         Vehicle *const vehicle = qobject_cast<Vehicle*>(_vehicles->get(i));

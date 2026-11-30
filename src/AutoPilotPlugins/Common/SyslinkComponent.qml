@@ -1,14 +1,3 @@
-/****************************************************************************
- *
- * (c) 2009-2020 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
-
-
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
@@ -45,7 +34,7 @@ SetupPage {
             Rectangle {
                 width:  parent.width
                 height: radioGrid.height + ScreenTools.defaultFontPixelHeight
-                color:  qgcPal.windowShade
+                color:  qgcPal.windowCard
 
                 GridLayout {
                     id:                 radioGrid
@@ -76,7 +65,7 @@ SetupPage {
                         Layout.fillWidth:   true
                         font.pointSize:     ScreenTools.smallFontPointSize
                         wrapMode:           Text.WordWrap
-                        text:               "Channel can be between 0 and 125"
+                        text:               qsTr("Channel can be between 0 and 125")
                     }
 
                     QGCLabel {

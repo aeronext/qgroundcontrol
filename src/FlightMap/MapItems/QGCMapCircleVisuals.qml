@@ -1,12 +1,3 @@
-/****************************************************************************
- *
- * (c) 2009-2020 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Shapes
@@ -268,10 +259,12 @@ Item {
                 radiusDragHandle.coordinate = Qt.binding(function() { return radiusDragCoord })
                 mapControl.addMapItem(radiusDragHandle)
                 radiusDragArea = radiusDragAreaComponent.createObject(mapControl, { "itemIndicator": radiusDragHandle, "itemCoordinate": radiusDragCoord } )
-                centerDragHandle = dragHandleComponent.createObject(mapControl, { "visible": _root.centerDragHandleVisible })
+                centerDragHandle = dragHandleComponent.createObject(mapControl)
                 centerDragHandle.coordinate = Qt.binding(function() { return circleCenterCoord })
+                centerDragHandle.visible = Qt.binding(function() { return _root.centerDragHandleVisible })
                 mapControl.addMapItem(centerDragHandle)
-                centerDragArea = centerDragAreaComponent.createObject(mapControl, { "itemIndicator": centerDragHandle, "itemCoordinate": circleCenterCoord, "visible": _root.centerDragHandleVisible })
+                centerDragArea = centerDragAreaComponent.createObject(mapControl, { "itemIndicator": centerDragHandle, "itemCoordinate": circleCenterCoord })
+                centerDragArea.visible = Qt.binding(function() { return _root.centerDragHandleVisible })
             }
 
             Component.onDestruction: {

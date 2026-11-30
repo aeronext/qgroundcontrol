@@ -1,24 +1,29 @@
-# QGroundControl Ground Control Station
+# NextControl（AERONEXT カスタム QGroundControl）
 
-## Custom Build Example
+本家 `custom-example` をベースに、AERONEXT のブランドに合わせたカスタムビルドです。
 
-To build this sample custom version:
+- アプリ名: `NextControl`（`cmake/CustomOverrides.cmake`）
+- 配色: AERONEXT コーポレートサイトの配色（`src/CustomPlugin.cc` の `paletteOverride`）
 
-- Clean you build directory of any previous build
-- Rename the directory from `custom-example` to `custom`
-- Change to the `custom` directory
-- Build QGC
+## ビルド
 
-![Custom Build Screenshot](README.jpg)
+フォルダ名を `custom` にリネームする必要はありません。
 
-More details on what a custom build is and how to create your own can be found in the [QGC Dev Guide](https://dev.qgroundcontrol.com/en/custom_build/custom_build.html).
+### Docker（Linux / AppImage）
 
-The main features of this example:
+```bash
+bash custom-aeronext/deploy/docker/build-linux.sh          # Release
+bash custom-aeronext/deploy/docker/build-linux.sh Debug
+```
 
-- Assumes an "Off The Shelf" purchased commercial vehicle. This means most vehicle setup is hidden from the user since they should mostly never need to adjust those things. They would be set up correctly by the vehicle producing company prior to sale.
-- The above assumption cause the QGC UI to adjust and not show various things. Providing an even simpler experience to the user.
-- The full experience continues to be available in "Advanced Mode".
-- Brands the build with various custom images and custom color palette which matches corporate branding of the theoretical commercial company this build is for.
-- Customizes portions of the interface such as you can see in the above screenshot which shows a custom instrument widget replacing the standard QGC ui.
-- It also overrides various QGC Application settings to hide some settings the users shouldn't modify as well as adjusting defaults for others.
-- The source code is fully commented to explain what and why it is doing things.
+成果物はリポジトリ直下の `build/` に出力されます。
+
+### ローカル
+
+```bash
+cmake --preset Linux -DQGC_CUSTOM_DIR=custom-aeronext
+cmake --build build
+```
+
+ベースにした本家サンプルの詳細は `custom-example/README.md` と
+[QGC Dev Guide](https://docs.qgroundcontrol.com/master/en/qgc-dev-guide/custom_build/custom_build.html) を参照してください。

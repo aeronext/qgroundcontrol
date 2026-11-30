@@ -1,13 +1,6 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 #include "SensorsComponent.h"
+
+#include "Fact.h"
 #include "ParameterManager.h"
 #include "Vehicle.h"
 
@@ -16,15 +9,6 @@ SensorsComponent::SensorsComponent(Vehicle* vehicle, AutoPilotPlugin* autopilot,
     , _name(tr("Sensors"))
 {
     _deviceIds = QStringList({QStringLiteral("CAL_GYRO0_ID"), QStringLiteral("CAL_ACC0_ID") });
-
-    if (_vehicle->fixedWing() || _vehicle->vtol() || _vehicle->airship()) {
-        _airspeedCalTriggerParams << "SENS_DPRES_OFF";
-        if (_vehicle->firmwareMajorVersion() >= 1 && _vehicle->firmwareMinorVersion() >= 14) {
-            _airspeedCalTriggerParams << "SYS_HAS_NUM_ASPD";
-        } else {
-            _airspeedCalTriggerParams << "FW_ARSP_MODE" << "CBRK_AIRSPD_CHK";
-        }
-    }
 }
 
 QString SensorsComponent::name(void) const
@@ -34,7 +18,18 @@ QString SensorsComponent::name(void) const
 
 QString SensorsComponent::description(void) const
 {
-    return tr("Sensors Setup is used to calibrate the sensors within your vehicle.");
+    return tr(
+        "Calibrate the compass, gyroscope, accelerometer, barometer and airspeed sensors, and set how they are "
+        "mounted.");
+}
+
+QStringList SensorsComponent::searchKeywords() const
+{
+    return {
+        tr("Compass"),     tr("Magnetometer"), tr("Gyroscope"),      tr("Accelerometer"),
+        tr("Barometer"),   tr("Airspeed"),     tr("Level horizon"),  tr("Orientation"),
+        tr("Calibration"), tr("Priority"),     tr("Board rotation"),
+    };
 }
 
 QString SensorsComponent::iconResource(void) const
@@ -63,19 +58,8 @@ bool SensorsComponent::setupComplete(void) const
         return false;
     }
 
-    if (_vehicle->fixedWing() || _vehicle->vtol() || _vehicle->airship()) {
-        if (_vehicle->firmwareMajorVersion() > 1 || (_vehicle->firmwareMajorVersion() == 1 && _vehicle->firmwareMinorVersion() > 14)) {
-            if (_vehicle->parameterManager()->getParameter(ParameterManager::defaultComponentId, "SYS_HAS_NUM_ASPD")->rawValue().toBool() &&
-                    _vehicle->parameterManager()->getParameter(ParameterManager::defaultComponentId, "SENS_DPRES_OFF")->rawValue().toFloat() == 0.0f) {
-                return false;
-            }
-        } else {
-            if (!_vehicle->parameterManager()->getParameter(ParameterManager::defaultComponentId, "FW_ARSP_MODE")->rawValue().toBool() &&
-                    _vehicle->parameterManager()->getParameter(ParameterManager::defaultComponentId, "CBRK_AIRSPD_CHK")->rawValue().toInt() != 162128 &&
-                    _vehicle->parameterManager()->getParameter(ParameterManager::defaultComponentId, "SENS_DPRES_OFF")->rawValue().toFloat() == 0.0f) {
-                return false;
-            }
-        }
+    if (_airspeedCalRequired()) {
+        return false;
     }
 
     return true;
@@ -86,8 +70,13 @@ QStringList SensorsComponent::setupCompleteChangedTriggerList(void) const
     QStringList triggers;
 
     triggers << _deviceIds << _magCalParam << _magEnabledParam;
-    if (_vehicle->fixedWing() || _vehicle->vtol() || _vehicle->airship()) {
-        triggers << _airspeedCalTriggerParams;
+    if (_airspeedVehicle()) {
+        triggers << _airspeedCalParam;
+        if (_airspeedLegacyFirmware()) {
+            triggers << _airspeedModeParam << _airspeedCheckBreakerParam;
+        } else {
+            triggers << _airspeedPresentParam;
+        }
     }
 
     return triggers;
@@ -98,38 +87,82 @@ QUrl SensorsComponent::setupSource(void) const
     return QUrl::fromUserInput("qrc:/qml/QGroundControl/AutoPilotPlugins/PX4/SensorsComponent.qml");
 }
 
-QUrl SensorsComponent::summaryQmlSource(void) const
+QStringList SensorsComponent::summaryChangedTriggerList(void) const
 {
-    QString summaryQml;
-
-    if (_vehicle->fixedWing() || _vehicle->vtol() || _vehicle->airship()) {
-        summaryQml = "qrc:/qml/QGroundControl/AutoPilotPlugins/PX4/SensorsComponentSummaryFixedWing.qml";
-    } else {
-        summaryQml = "qrc:/qml/QGroundControl/AutoPilotPlugins/PX4/SensorsComponentSummary.qml";
-    }
-
-    return QUrl::fromUserInput(summaryQml);
+    return {QStringLiteral("CAL_MAG1_ID"), QStringLiteral("CAL_MAG2_ID")};
 }
 
- bool SensorsComponent::_airspeedCalSupported(void) const
- {
-    if (_vehicle->fixedWing() || _vehicle->vtol() || _vehicle->airship()) {
-        if (_vehicle->firmwareMajorVersion() > 1 || (_vehicle->firmwareMajorVersion() == 1 && _vehicle->firmwareMinorVersion() > 14)) {
-            if (_vehicle->parameterManager()->getParameter(ParameterManager::defaultComponentId, "SYS_HAS_NUM_ASPD")->rawValue().toBool()) {
-                return true;
-            }
+QList<VehicleSummaryItem> SensorsComponent::summaryItems(void) const
+{
+    QList<VehicleSummaryItem> items;
+    const auto addCalibration = [this, &items](const QString& param, const QString& caption, bool optional) {
+        const Fact* const fact = _parameterFact(param);
+        if (!fact || (optional && fact->rawValue().toInt() == 0)) {
+            return;
+        }
+        if (fact->rawValue().toInt() == 0) {
+            items.append({caption, tr("Setup required"), VehicleSummaryItem::Attention});
         } else {
-            if (!_vehicle->parameterManager()->getParameter(ParameterManager::defaultComponentId, "FW_ARSP_MODE")->rawValue().toBool() &&
-                    _vehicle->parameterManager()->getParameter(ParameterManager::defaultComponentId, "CBRK_AIRSPD_CHK")->rawValue().toInt() != 162128) {
-                return true;
-            }
+            items.append({caption, tr("Ready"), VehicleSummaryItem::Normal});
+        }
+    };
+
+    addCalibration(QStringLiteral("CAL_MAG0_ID"), tr("Compass 0"), false);
+    addCalibration(QStringLiteral("CAL_MAG1_ID"), tr("Compass 1"), true);
+    addCalibration(QStringLiteral("CAL_MAG2_ID"), tr("Compass 2"), true);
+    addCalibration(QStringLiteral("CAL_GYRO0_ID"), tr("Gyro"), false);
+    addCalibration(QStringLiteral("CAL_ACC0_ID"), tr("Accelerometer"), false);
+
+    if (_airspeedCalSupported()) {
+        if (_airspeedCalRequired()) {
+            items.append({tr("Airspeed"), tr("Setup required"), VehicleSummaryItem::Attention});
+        } else {
+            items.append({tr("Airspeed"), tr("Ready"), VehicleSummaryItem::Normal});
         }
     }
 
-    return false;
- }
+    return items;
+}
 
- bool SensorsComponent::_airspeedCalRequired(void) const
- {
-    return _airspeedCalSupported() && _vehicle->parameterManager()->getParameter(ParameterManager::defaultComponentId, "SENS_DPRES_OFF")->rawValue().toFloat() == 0.0f;
- }
+bool SensorsComponent::_airspeedVehicle(void) const
+{
+    return _vehicle->fixedWing() || _vehicle->vtol() || _vehicle->airship();
+}
+
+bool SensorsComponent::_airspeedParamExists(const char* name) const
+{
+    return _vehicle->parameterManager()->parameterExists(ParameterManager::defaultComponentId, name);
+}
+
+Fact* SensorsComponent::_airspeedParam(const char* name) const
+{
+    return _vehicle->parameterManager()->getParameter(ParameterManager::defaultComponentId, name);
+}
+
+bool SensorsComponent::_airspeedLegacyFirmware(void) const
+{
+    return !(_vehicle->firmwareMajorVersion() > 1 ||
+             (_vehicle->firmwareMajorVersion() == 1 && _vehicle->firmwareMinorVersion() > 14));
+}
+
+bool SensorsComponent::_airspeedCalSupported(void) const
+{
+    if (!_airspeedVehicle()) {
+        return false;
+    }
+
+    if (!_airspeedLegacyFirmware()) {
+        return _airspeedParamExists(_airspeedPresentParam) &&
+               _airspeedParam(_airspeedPresentParam)->rawValue().toBool();
+    }
+
+    return _airspeedParamExists(_airspeedModeParam) && _airspeedParamExists(_airspeedCheckBreakerParam) &&
+           !_airspeedParam(_airspeedModeParam)->rawValue().toBool() &&
+           _airspeedParam(_airspeedCheckBreakerParam)->rawValue().toInt() != _airspeedCheckBreakerDisabled;
+}
+
+bool SensorsComponent::_airspeedCalRequired(void) const
+{
+    return _airspeedCalSupported() && _airspeedParamExists(_airspeedCalParam) &&
+           _airspeedParam(_airspeedCalParam)->rawValue().toFloat() == 0.0f;
+}

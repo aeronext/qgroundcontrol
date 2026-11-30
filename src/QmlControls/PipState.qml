@@ -1,12 +1,3 @@
-/****************************************************************************
- *
- * (c) 2009-2020 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 import QtQuick
 
 // Used to manage state for itesm using with QGCPipOveral
@@ -21,9 +12,6 @@ Item {
 
     property var  pipView           // PipView control
     property bool isDark:   true    // true: Use dark overlay visuals
-
-    signal windowAboutToOpen    // Catch this signal to do something special prior to the item transition to windowed mode
-    signal windowAboutToClose   // Catch this signal to do special processing prior to the item transition back to pip mode
 
     property var _viewControl: control.parent
 
@@ -77,10 +65,7 @@ Item {
             }
 
             StateChangeScript {
-                script: {
-                    control.windowAboutToOpen()
-                    pipView.showWindow()
-                }
+                script: pipView.showWindow()
             }
         }
     ]

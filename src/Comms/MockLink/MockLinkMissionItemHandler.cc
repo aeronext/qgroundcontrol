@@ -1,13 +1,6 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 #include "MockLinkMissionItemHandler.h"
+
+#include <QtPositioning/QGeoCoordinate>
 
 #include "MAVLinkProtocol.h"
 #include "MockLink.h"
@@ -21,7 +14,10 @@ MockLinkMissionItemHandler::MockLinkMissionItemHandler(MockLink *mockLink)
 {
     // qCDebug(MockLinkMissionItemHandlerLog) << Q_FUNC_INFO << this;
 
-    Q_ASSERT(mockLink);
+    if (!_mockLink) {
+        qCCritical(MockLinkMissionItemHandlerLog) << "MockLink is null";
+        return;
+    }
 
     (void) connect(&_missionItemResponseTimer, &QTimer::timeout, this, &MockLinkMissionItemHandler::_missionItemResponseTimeout);
 }
@@ -36,7 +32,40 @@ void MockLinkMissionItemHandler::_startMissionItemResponseTimer()
     _missionItemResponseTimer.start(500);
 }
 
-bool MockLinkMissionItemHandler::handleMessage(const mavlink_message_t &msg)
+void MockLinkMissionItemHandler::loadSimpleMultirotorMission()
+{
+    _missionItems.clear();
+
+    const QGeoCoordinate home = _mockLink->homeCoordinate();
+    const double homeLatitude = home.latitude();
+    const double homeLongitude = home.longitude();
+    constexpr float relativeAltitude = 50.0f;
+
+    const auto makeItem = [](uint16_t seq, uint16_t command, bool current, double latitude, double longitude, float altitude) {
+        mavlink_mission_item_int_t item{};
+        item.seq = seq;
+        item.frame = MAV_FRAME_GLOBAL_RELATIVE_ALT;
+        item.command = command;
+        item.current = current ? 1 : 0;
+        item.autocontinue = 1;
+        item.x = static_cast<int32_t>(latitude * 1e7);
+        item.y = static_cast<int32_t>(longitude * 1e7);
+        item.z = altitude;
+        item.mission_type = MAV_MISSION_TYPE_MISSION;
+        return item;
+    };
+
+    // Seq 0: Takeoff
+    _missionItems[0] = makeItem(0, MAV_CMD_NAV_TAKEOFF, true, homeLatitude, homeLongitude, relativeAltitude);
+    // Seq 1: Waypoint
+    _missionItems[1] = makeItem(1, MAV_CMD_NAV_WAYPOINT, false, homeLatitude + 0.001, homeLongitude + 0.001, relativeAltitude);
+    // Seq 2: Return to launch
+    _missionItems[2] = makeItem(2, MAV_CMD_NAV_RETURN_TO_LAUNCH, false, 0.0, 0.0, 0.0);
+
+    qCDebug(MockLinkMissionItemHandlerLog) << "loadSimpleMultirotorMission seeded" << _missionItems.count() << "items";
+}
+
+bool MockLinkMissionItemHandler::handleMavlinkMessage(const mavlink_message_t &msg)
 {
     switch (msg.msgid) {
     case MAVLINK_MSG_ID_MISSION_REQUEST_LIST:
@@ -72,7 +101,10 @@ void MockLinkMissionItemHandler::_handleMissionClearAll(const mavlink_message_t 
     mavlink_mission_clear_all_t clearAll{};
     mavlink_msg_mission_clear_all_decode(&msg, &clearAll);
 
-    Q_ASSERT(clearAll.target_system == _mockLink->vehicleId());
+    if (mavlink_msg_get_target_sysid(&msg, mavlink_get_msg_entry(msg.msgid)) != _mockLink->vehicleId()) {
+        qCWarning(MockLinkMissionItemHandlerLog) << "Ignoring mission message for another system";
+        return;
+    }
 
     _requestType = static_cast<MAV_MISSION_TYPE>(clearAll.mission_type);
     qCDebug(MockLinkMissionItemHandlerLog) << "_handleMissionClearAll" << _requestType;
@@ -93,7 +125,9 @@ void MockLinkMissionItemHandler::_handleMissionClearAll(const mavlink_message_t 
         _rallyItems.clear();
         break;
     default:
-        Q_ASSERT(false);
+        qCWarning(MockLinkMissionItemHandlerLog) << "Unsupported mission type" << _requestType;
+        _sendAck(MAV_MISSION_UNSUPPORTED);
+        return;
     }
 
     _sendAck(MAV_MISSION_ACCEPTED);
@@ -104,6 +138,9 @@ void MockLinkMissionItemHandler::_handleMissionRequestList(const mavlink_message
     qCDebug(MockLinkMissionItemHandlerLog) << "_handleMissionRequestList read sequence";
 
     _failReadRequest1FirstResponse = true;
+
+    mavlink_mission_request_list_t request{};
+    mavlink_msg_mission_request_list_decode(&msg, &request);
 
     if (_failureMode == FailReadRequestListNoResponse) {
         qCDebug(MockLinkMissionItemHandlerLog) << "_handleMissionRequestList not responding due to failure mode FailReadRequestListNoResponse";
@@ -118,10 +155,11 @@ void MockLinkMissionItemHandler::_handleMissionRequestList(const mavlink_message
 
     _failReadRequestListFirstResponse = true;
 
-    mavlink_mission_request_list_t request{};
-    mavlink_msg_mission_request_list_decode(&msg, &request);
-
-    Q_ASSERT(request.target_system == _mockLink->vehicleId());
+    if (mavlink_msg_get_target_sysid(&msg, mavlink_get_msg_entry(msg.msgid)) != _mockLink->vehicleId()) {
+        qCWarning(MockLinkMissionItemHandlerLog) << "Ignoring mission message for another system";
+        return;
+    }
+    _requestListCounts[static_cast<MAV_MISSION_TYPE>(request.mission_type)]++;
 
     _requestType = static_cast<MAV_MISSION_TYPE>(request.mission_type);
 
@@ -140,14 +178,16 @@ void MockLinkMissionItemHandler::_handleMissionRequestList(const mavlink_message
         itemCount = _rallyItems.count();
         break;
     default:
-        Q_ASSERT(false);
+        qCWarning(MockLinkMissionItemHandlerLog) << "Unsupported mission type" << _requestType;
+        _sendAck(MAV_MISSION_UNSUPPORTED);
+        return;
     }
 
     mavlink_message_t responseMsg{};
     (void) mavlink_msg_mission_count_pack_chan(
         _mockLink->vehicleId(),
         MAV_COMP_ID_AUTOPILOT1,
-        _mockLink->mavlinkChannel(),
+        _mockLink->outgoingMavlinkChannel(),
         &responseMsg,               // Outgoing message
         msg.sysid,                  // Target is original sender
         msg.compid,                 // Target is original sender
@@ -166,7 +206,10 @@ void MockLinkMissionItemHandler::_handleMissionRequest(const mavlink_message_t &
     mavlink_mission_request_int_t request{};
     mavlink_msg_mission_request_int_decode(&msg, &request);
 
-    Q_ASSERT(request.target_system == _mockLink->vehicleId());
+    if (mavlink_msg_get_target_sysid(&msg, mavlink_get_msg_entry(msg.msgid)) != _mockLink->vehicleId()) {
+        qCWarning(MockLinkMissionItemHandlerLog) << "Ignoring mission message for another system";
+        return;
+    }
 
     if ((_failureMode == FailReadRequest0NoResponse) && (request.seq == 0)) {
         qCDebug(MockLinkMissionItemHandlerLog) << "_handleMissionRequest not responding due to failure mode FailReadRequest0NoResponse";
@@ -219,14 +262,16 @@ void MockLinkMissionItemHandler::_handleMissionRequest(const mavlink_message_t &
         missionItemInt = _rallyItems[request.seq];
         break;
     default:
-        Q_ASSERT(false);
+        qCWarning(MockLinkMissionItemHandlerLog) << "Unsupported mission type" << request.mission_type;
+        _sendAck(MAV_MISSION_UNSUPPORTED);
+        return;
     }
 
     mavlink_message_t responseMsg{};
     (void) mavlink_msg_mission_item_int_pack_chan(
         _mockLink->vehicleId(),
         MAV_COMP_ID_AUTOPILOT1,
-        _mockLink->mavlinkChannel(),
+        _mockLink->outgoingMavlinkChannel(),
         &responseMsg,                // Outgoing message
         msg.sysid,                   // Target is original sender
         msg.compid,                  // Target is original sender
@@ -247,11 +292,13 @@ void MockLinkMissionItemHandler::_handleMissionCount(const mavlink_message_t &ms
 {
     mavlink_mission_count_t missionCount{};
     mavlink_msg_mission_count_decode(&msg, &missionCount);
-    Q_ASSERT(missionCount.target_system == _mockLink->vehicleId());
+    if (mavlink_msg_get_target_sysid(&msg, mavlink_get_msg_entry(msg.msgid)) != _mockLink->vehicleId()) {
+        qCWarning(MockLinkMissionItemHandlerLog) << "Ignoring mission message for another system";
+        return;
+    }
 
     _requestType = (MAV_MISSION_TYPE)missionCount.mission_type;
     _writeSequenceCount = missionCount.count;
-    Q_ASSERT(_writeSequenceCount >= 0);
 
     qCDebug(MockLinkMissionItemHandlerLog) << "_handleMissionCount write sequence _writeSequenceCount:" << _writeSequenceCount;
 
@@ -284,6 +331,7 @@ void MockLinkMissionItemHandler::_handleMissionCount(const mavlink_message_t &ms
     }
 
     _failWriteMissionCountFirstResponse = true;
+    _failWriteFinalAckFirstResponse = true;
     _writeSequenceIndex = 0;
     _requestNextMissionItem(_writeSequenceIndex);
 }
@@ -318,7 +366,7 @@ void MockLinkMissionItemHandler::_requestNextMissionItem(int sequenceNumber)
     (void) mavlink_msg_mission_request_int_pack_chan(
         _mockLink->vehicleId(),
         MAV_COMP_ID_AUTOPILOT1,
-        _mockLink->mavlinkChannel(),
+        _mockLink->outgoingMavlinkChannel(),
         &message,
         MAVLinkProtocol::instance()->getSystemId(),
         MAVLinkProtocol::getComponentId(),
@@ -339,7 +387,7 @@ void MockLinkMissionItemHandler::_sendAck(MAV_MISSION_RESULT ackType) const
     (void) mavlink_msg_mission_ack_pack_chan(
         _mockLink->vehicleId(),
         MAV_COMP_ID_AUTOPILOT1,
-        _mockLink->mavlinkChannel(),
+        _mockLink->outgoingMavlinkChannel(),
         &message,
         MAVLinkProtocol::instance()->getSystemId(),
         MAVLinkProtocol::getComponentId(),
@@ -391,10 +439,24 @@ void MockLinkMissionItemHandler::_handleMissionItem(const mavlink_message_t &msg
         return;
     }
 
+    if ((_failureMode == FailWriteFinalAckFirstResponse || _failureMode == FailWriteFinalAckErrorOnResend) &&
+        _failWriteFinalAckFirstResponse) {
+        _failWriteFinalAckFirstResponse = false;
+        qCDebug(MockLinkMissionItemHandlerLog) << "not sending final ack due to failure mode" << _failureMode << ", first response";
+        return;
+    }
+
+    if ((_failureMode == FailWriteFinalAckFirstResponse || _failureMode == FailWriteFinalAckErrorOnResend) &&
+        seq != _writeSequenceCount - 1) {
+        // Like PX4, only re-ack the final item of a completed upload
+        _sendAck(MAV_MISSION_ERROR);
+        return;
+    }
+
     if (_failureMode != FailWriteFinalAckNoResponse) {
         MAV_MISSION_RESULT ack = MAV_MISSION_ACCEPTED;
 
-        if (_failureMode == FailWriteFinalAckErrorAck) {
+        if (_failureMode == FailWriteFinalAckErrorAck || _failureMode == FailWriteFinalAckErrorOnResend) {
             ack = MAV_MISSION_ERROR;
         }
 
@@ -405,7 +467,6 @@ void MockLinkMissionItemHandler::_handleMissionItem(const mavlink_message_t &msg
 void MockLinkMissionItemHandler::_missionItemResponseTimeout()
 {
     qCWarning(MockLinkMissionItemHandlerLog) << "Timeout waiting for next MISSION_ITEM_INT";
-    Q_ASSERT(false);
 }
 
 void MockLinkMissionItemHandler::sendUnexpectedMissionAck(MAV_MISSION_RESULT ackType)
@@ -415,14 +476,12 @@ void MockLinkMissionItemHandler::sendUnexpectedMissionAck(MAV_MISSION_RESULT ack
 
 void MockLinkMissionItemHandler::sendUnexpectedMissionItem()
 {
-    // FIXME: NYI
-    Q_ASSERT(false);
+    qCWarning(MockLinkMissionItemHandlerLog) << "Sending an unexpected mission item is not implemented";
 }
 
 void MockLinkMissionItemHandler::sendUnexpectedMissionRequest()
 {
-    // FIXME: NYI
-    Q_ASSERT(false);
+    qCWarning(MockLinkMissionItemHandlerLog) << "Sending an unexpected mission request is not implemented";
 }
 
 void MockLinkMissionItemHandler::setFailureMode(FailureMode_t failureMode, MAV_MISSION_RESULT failureAckResult)

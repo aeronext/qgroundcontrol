@@ -1,141 +1,63 @@
 name: Release
 
-# Disabled: semantic-release blocked by branch protection (can't push CHANGELOG.md)
-# To fix: either remove @semantic-release/git plugin or use a PAT from allowed pusher
+# Release tags are created and pushed by hand, which also starts the platform builds. This drafts
+# the tag's GitHub Release with git-cliff notes; Publish Builds attaches the packages to the draft.
 on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Existing vX.Y.Z tag to draft a release for'
+        required: true
+        type: string
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
+# Per-job permissions narrow each scope; the top-level only grants read.
 permissions:
-  contents: write
-  issues: write
-  pull-requests: write
+  contents: read
 
 jobs:
-  semantic-release:
-    name: Semantic Release
+  draft-release:
+    name: Draft Release
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    outputs:
-      new_release: ${{ steps.release.outputs.new_release }}
-      version: ${{ steps.release.outputs.version }}
+    permissions:
+      contents: write  # gh release create --draft
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
     steps:
       - name: Harden Runner
-        uses: step-security/harden-runner@v2
+        uses: step-security/harden-runner@1d88384fd173af6ecb012dfd0264a306b711241a # v2.22.4
         with:
           egress-policy: audit
 
+      # fetch-depth 0 fetches every tag and every branch as origin/*. A dispatch runs the dispatching
+      # branch's tooling, so it can draft tags on Stable branches that predate this workflow.
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v6
-        with:
-          node-version: 'lts/*'
+      - name: Require a Stable branch tag
+        run: python3 tools/ci/publish/release_branch_check.py --ref "refs/tags/${RELEASE_TAG}"
 
-      - name: Run semantic-release
-        id: release
+      - name: Setup Python
+        uses: ./.github/actions/setup-python
+        with:
+          groups: release
+
+      # Creates a draft release only when the tag has none; an existing release is left unchanged.
+      - name: Draft release notes
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          ./tools/release.sh --install
-
-          # Capture semantic-release output
-          set +e
-          OUTPUT=$(./tools/release.sh --run 2>&1)
-          EXIT_CODE=$?
-          echo "$OUTPUT"
-          set -e
-
-          # Check if a new release was created
-          if echo "$OUTPUT" | grep -q "Published release"; then
-            VERSION=$(printf '%s\n' "$OUTPUT" | sed -n 's/.*Published release \([0-9]\+\.[0-9]\+\.[0-9]\+\).*/\1/p' | head -n1)
-            echo "new_release=true" >> $GITHUB_OUTPUT
-            echo "version=$VERSION" >> $GITHUB_OUTPUT
-            echo "New release: v$VERSION"
-          else
-            echo "new_release=false" >> $GITHUB_OUTPUT
-            echo "No new release"
-          fi
-
-  wait-for-builds:
-    name: Wait for Platform Builds
-    needs: semantic-release
-    if: needs.semantic-release.outputs.new_release == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-
-    steps:
-      - name: Wait for builds to complete
-        uses: int128/wait-for-workflows-action@v1
-        with:
-          workflow-names: |
-            Linux
-            Windows
-            MacOS
-            Android
-          timeout-minutes: 170
-          poll-interval-minutes: 1
-
-  upload-artifacts:
-    name: Upload Release Artifacts
-    needs: [semantic-release, wait-for-builds]
-    if: needs.semantic-release.outputs.new_release == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-
-    steps:
-      - name: Harden Runner
-        uses: step-security/harden-runner@v2
-        with:
-          egress-policy: audit
-
-      - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - name: Generate SBOM (SPDX)
-        uses: anchore/sbom-action@v0
-        with:
-          path: .
-          format: spdx-json
-          output-file: sbom.spdx.json
-          artifact-name: sbom-spdx
-
-      - name: Generate SBOM (CycloneDX)
-        uses: anchore/sbom-action@v0
-        with:
-          path: .
-          format: cyclonedx-json
-          output-file: sbom.cdx.json
-          artifact-name: sbom-cyclonedx
-
-      - name: Download artifacts
-        uses: actions/download-artifact@v7
-        with:
-          path: artifacts
-          merge-multiple: true
-
-      - name: List artifacts
-        run: find artifacts -type f | head -50 || echo "No artifacts found"
-
-      - name: Upload to Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ needs.semantic-release.outputs.version }}
-          files: |
-            artifacts/**/*.AppImage
-            artifacts/**/*.dmg
-            artifacts/**/*.exe
-            artifacts/**/*.apk
-            sbom.spdx.json
-            sbom.cdx.json
-          fail_on_unmatched_files: false
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python3 tools/ci/publish/release_notes.py "${RELEASE_TAG}"
+          --output "${RUNNER_TEMP}/release-notes.md" --draft

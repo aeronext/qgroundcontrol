@@ -1,24 +1,13 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 #pragma once
 
-#include <QtCore/QLoggingCategory>
 #include <QtCore/QObject>
 #include <QtCore/QSize>
 #include <QtQmlIntegration/QtQmlIntegration>
 
 #include "MAVLinkLib.h"
 
-Q_DECLARE_LOGGING_CATEGORY(QGCVideoStreamInfoLog)
-
-/// Encapsulates the contents of a [VIDEO_STREAM_INFORMATION](https://mavlink.io/en/messages/common.html#VIDEO_STREAM_INFORMATION) message
+/// \brief Encapsulates the contents of a [VIDEO_STREAM_INFORMATION](https://mavlink.io/en/messages/common.html#VIDEO_STREAM_INFORMATION) message
+///
 class QGCVideoStreamInfo : public QObject
 {
     Q_OBJECT
@@ -39,16 +28,12 @@ class QGCVideoStreamInfo : public QObject
     Q_PROPERTY(qreal    framerate   READ framerate      NOTIFY infoChanged)
     Q_ENUM(VIDEO_STREAM_TYPE)
     Q_ENUM(VIDEO_STREAM_ENCODING)
-    Q_FLAGS(QVIDEO_STREAM_STATUS_FLAGS)
 
 public:
     explicit QGCVideoStreamInfo(const mavlink_video_stream_information_t &info, QObject *parent = nullptr);
-    ~QGCVideoStreamInfo();
 
-    Q_DECLARE_FLAGS(QVIDEO_STREAM_STATUS_FLAGS, VIDEO_STREAM_STATUS_FLAGS)
-
-    QString uri() const { return QString(_streamInfo.uri);  }
-    QString name() const { return QString(_streamInfo.name); }
+    QString uri() const;
+    QString name() const;
     qreal aspectRatio() const;
     quint16 hfov() const { return _streamInfo.hfov; }
     quint8 type() const { return _streamInfo.type; }
@@ -62,6 +47,8 @@ public:
     qreal framerate() const { return _streamInfo.framerate; }
 
     bool update(const mavlink_video_stream_status_t &info);
+    /// Takes what the camera announced anew for the stream. True, with infoChanged(), when anything differs.
+    bool update(const mavlink_video_stream_information_t& info);
 
 signals:
     void infoChanged();
@@ -69,6 +56,3 @@ signals:
 private:
     mavlink_video_stream_information_t _streamInfo{};
 };
-Q_DECLARE_METATYPE(VIDEO_STREAM_TYPE)
-Q_DECLARE_METATYPE(VIDEO_STREAM_ENCODING)
-Q_DECLARE_METATYPE(QGCVideoStreamInfo::QVIDEO_STREAM_STATUS_FLAGS)

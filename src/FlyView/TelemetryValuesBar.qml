@@ -1,12 +1,3 @@
-/****************************************************************************
- *
- *   (c) 2009-2016 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 import QtQuick
 import QtQuick.Layouts
 
@@ -48,7 +39,7 @@ Item {
                 width:              ScreenTools.minTouchPixels * 0.75
                 height:             width
                 sourceSize.width:   width
-                color:              qgcPal.text
+                color:              qgcPal.textPrimary
                 fillMode:           Image.PreserveAspectFit
 
                 QGCMouseArea {
@@ -80,7 +71,7 @@ Item {
             }
         }
 
-        onPressAndHold: {
+        onPressAndHold: (mouse) => {
             factValueGrid.settingsUnlocked = true
             mouse.accepted = true
         }

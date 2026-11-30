@@ -1,12 +1,3 @@
-/****************************************************************************
- *
- * (c) 2009-2020 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 #pragma once
 
 #include "UnitTest.h"
@@ -15,10 +6,20 @@ class StatusTextHandlerTest : public UnitTest
 {
     Q_OBJECT
 
-public:
-    StatusTextHandlerTest() = default;
-
 private slots:
     void _testGetMessageText();
     void _testHandleTextMessage();
+    void _testHandleErrorMessageAndMultiComponentPrefix();
+    void _testUnreadCountsBySeverity_data();
+    void _testUnreadCountsBySeverity();
+    void _testNewMessagesAreUnread();
+    void _testMarkAllRead();
+    void _testMarkAllReadThenNewMessage();
+    void _testClearMessagesEmitsFormattedMessagesChanged();
+    void _testChunkedStatusTextReassembly_data();
+    void _testChunkedStatusTextReassembly();
+    void _testChunkedStatusTextLateChunkStartsNewSequence();
+    void _testChunkedStatusTextTimeoutAddsEllipsis();
+    void _testChunkedStatusTextResetsWhenChunkIdChanges();
+    void _testMavlinkMessageReceivedIgnoresNonStatusText();
 };

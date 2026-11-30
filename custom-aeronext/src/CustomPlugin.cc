@@ -1,19 +1,12 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 #include "CustomPlugin.h"
-#include "QmlComponentInfo.h"
+#include "CustomSettings.h"
+#include "PerimeterScanComplexItem.h"
+#include "PerimeterScanPlanCreator.h"
 #include "QGCLoggingCategory.h"
 #include "QGCPalette.h"
 #include "QGCMAVLink.h"
 #include "AppSettings.h"
-#include "BrandImageSettings.h"
+#include "SettingsManager.h"
 
 #include <QtCore/QApplicationStatic>
 #include <QtQml/QQmlApplicationEngine>
@@ -54,60 +47,31 @@ QGCCorePlugin *CustomPlugin::instance()
     return _customPluginInstance();
 }
 
-void CustomPlugin::cleanup()
-{
-    if (_qmlEngine) {
-        _qmlEngine->removeUrlInterceptor(_selector);
-    }
-
-    delete _selector;
-}
-
 void CustomPlugin::_advancedChanged(bool changed)
 {
     // Firmware Upgrade page is only show in Advanced mode
     emit _options->showFirmwareUpgradeChanged(changed);
 }
 
-void CustomPlugin::_addSettingsEntry(const QString &title, const char *qmlFile, const char *iconFile)
+void CustomPlugin::registerCustomSettings(SettingsManager *settingsManager)
 {
-    Q_CHECK_PTR(qmlFile);
-    // 'this' instance will take ownership on the QmlComponentInfo instance
-    _customSettingsList.append(QVariant::fromValue(
-        new QmlComponentInfo(
-            title,
-            QUrl::fromUserInput(qmlFile),
-            !iconFile ? QUrl() : QUrl::fromUserInput(iconFile),
-            this)
-        )
-    );
+    settingsManager->registerCustomSettingsGroup(QStringLiteral("customSettings"), new CustomSettings());
 }
 
-bool CustomPlugin::overrideSettingsGroupVisibility(const QString &name)
+void CustomPlugin::adjustSettingMetaData(const QString& settingsGroup, FactMetaData& metaData, bool &userVisible)
 {
-    // We have set up our own specific brand imaging.
-    // Hide the brand image settings such that the end user can't change it.
-    if (name == BrandImageSettings::name) {
-        return false;
-    }
-
-    return true;
-}
-
-void CustomPlugin::adjustSettingMetaData(const QString& settingsGroup, FactMetaData& metaData, bool &visible)
-{
-    QGCCorePlugin::adjustSettingMetaData(settingsGroup, metaData, visible);
+    QGCCorePlugin::adjustSettingMetaData(settingsGroup, metaData, userVisible);
 
     if (settingsGroup == AppSettings::settingsGroup) {
         // This tells QGC than when you are creating Plans while not connected to a vehicle
         // the specific firmware/vehicle the plan is for.
         if (metaData.name() == AppSettings::offlineEditingFirmwareClassName) {
             metaData.setRawDefaultValue(QGCMAVLink::FirmwareClassPX4);
-            visible = false;
+            userVisible = false;
             return;
         } else if (metaData.name() == AppSettings::offlineEditingVehicleClassName) {
             metaData.setRawDefaultValue(QGCMAVLink::VehicleClassMultiRotor);
-            visible = false;
+            userVisible = false;
             return;
         }
     }
@@ -121,7 +85,7 @@ void CustomPlugin::adjustSettingMetaData(const QString& settingsGroup, FactMetaD
 //   Light Sky   #009aff / #3cc2fd / #71bcff  明るいアクセント
 //   Text        #313131
 //   Background  #ffffff / #f7f7f7 / #f0f7ff,  Border #d8d8d8
-// 緑・黄・橙・赤などの状態表示色は安全上の意味を持つため、QGC 標準のままにする。
+// エラー・警告・成功・緑/黄/橙/赤などの状態表示色は安全上の意味を持つため、QGC 標準のままにする。
 // ----------------------------------------------------------------------------
 namespace {
 namespace Aero {
@@ -133,18 +97,23 @@ namespace Aero {
     constexpr const char *PaleSky    = "#3cc2fd";
     constexpr const char *IceBlue    = "#f0f7ff";
     constexpr const char *Text       = "#313131";
+    constexpr const char *TextSub    = "#707070";
     constexpr const char *TextMuted  = "#a0a0a0";
     constexpr const char *Bg         = "#ffffff";
     constexpr const char *BgShade    = "#f7f7f7";
     constexpr const char *Border     = "#d8d8d8";
     // Dark テーマ（Navy を暗くした紺系）
     constexpr const char *DkWindow   = "#0a1a2b";
-    constexpr const char *DkShade    = "#12304d";
-    constexpr const char *DkShadeDk  = "#071421";
-    constexpr const char *DkButton   = "#1a3d5f";
+    constexpr const char *DkPanel    = "#0f2338";
+    constexpr const char *DkCard     = "#12304d";
+    constexpr const char *DkInset    = "#071421";
     constexpr const char *DkBorder   = "#3a6a96";
-    constexpr const char *DkMuted    = "#7d8fa3";
+    constexpr const char *DkSubtle   = "#1d3a57";
+    constexpr const char *DkText     = "#e8eef5";
+    constexpr const char *DkTextSub  = "#9fb3c8";
+    constexpr const char *DkMuted    = "#5f7690";
     constexpr const char *DkDisabled = "#2a4561";
+    constexpr const char *DkAccentBg = "#0d3358";
 }
 
 void setColors(QGCPalette::PaletteColorInfo_t &info,
@@ -162,37 +131,31 @@ void CustomPlugin::paletteOverride(const QString &colorName, QGCPalette::Palette
 {
     using namespace Aero;
 
+    // clang-format off
     //                                         Light有効      Light無効     Dark有効       Dark無効
     if (colorName == QStringLiteral("window")) {
-        setColors(colorInfo,                   Bg,           BgShade,      DkWindow,      DkWindow);
+        setColors(colorInfo,                   BgShade,      BgShade,      DkWindow,      DkWindow);
     } else if (colorName == QStringLiteral("windowTransparent")) {
-        setColors(colorInfo,                   "#ccffffff",  "#ccffffff",  "#cc0a1a2b",   "#cc0a1a2b");
-    } else if (colorName == QStringLiteral("windowShade")) {
-        setColors(colorInfo,                   BgShade,      Border,       DkShade,       DkShade);
-    } else if (colorName == QStringLiteral("windowShadeDark")) {
-        setColors(colorInfo,                   Border,       "#bdbdbd",    DkShadeDk,     DkShadeDk);
-    } else if (colorName == QStringLiteral("text")) {
-        setColors(colorInfo,                   Text,         TextMuted,    "#ffffff",     DkMuted);
-    } else if (colorName == QStringLiteral("windowTransparentText")) {
-        setColors(colorInfo,                   Text,         TextMuted,    "#ffffff",     DkMuted);
-    } else if (colorName == QStringLiteral("button")) {
-        setColors(colorInfo,                   Bg,           Bg,           DkButton,      DkDisabled);
-    } else if (colorName == QStringLiteral("buttonBorder")) {
-        setColors(colorInfo,                   Blue,         Border,       DkBorder,      DkDisabled);
-    } else if (colorName == QStringLiteral("buttonText")) {
-        setColors(colorInfo,                   Text,         TextMuted,    "#ffffff",     DkMuted);
-    } else if (colorName == QStringLiteral("buttonHighlight")) {
+        setColors(colorInfo,                   "#ccf7f7f7",  "#ccf7f7f7",  "#cc0a1a2b",   "#cc0a1a2b");
+    } else if (colorName == QStringLiteral("windowPanel")) {
+        setColors(colorInfo,                   Bg,           Bg,           DkPanel,       DkPanel);
+    } else if (colorName == QStringLiteral("windowCard")) {
+        setColors(colorInfo,                   IceBlue,      BgShade,      DkCard,        DkCard);
+    } else if (colorName == QStringLiteral("windowInset")) {
+        setColors(colorInfo,                   Bg,           BgShade,      DkInset,       DkInset);
+    } else if (colorName == QStringLiteral("borderSubtle")) {
+        setColors(colorInfo,                   Border,       "#e8e8e8",    DkSubtle,      DkInset);
+    } else if (colorName == QStringLiteral("textPrimary")) {
+        setColors(colorInfo,                   Text,         TextMuted,    DkText,        DkMuted);
+    } else if (colorName == QStringLiteral("textSecondary")) {
+        setColors(colorInfo,                   TextSub,      TextMuted,    DkTextSub,     DkMuted);
+    } else if (colorName == QStringLiteral("accent")) {
+        // 選択中ボタン・強調表示
         setColors(colorInfo,                   Blue,         "#e4e4e4",    Sky,           DkDisabled);
-    } else if (colorName == QStringLiteral("buttonHighlightText")) {
+    } else if (colorName == QStringLiteral("accentSubtle")) {
+        setColors(colorInfo,                   IceBlue,      BgShade,      DkAccentBg,    DkPanel);
+    } else if (colorName == QStringLiteral("accentText")) {
         setColors(colorInfo,                   "#ffffff",    Text,         "#ffffff",     DkMuted);
-    } else if (colorName == QStringLiteral("primaryButton")) {
-        setColors(colorInfo,                   Navy,         Border,       LightSky,      DkDisabled);
-    } else if (colorName == QStringLiteral("primaryButtonText")) {
-        setColors(colorInfo,                   "#ffffff",    TextMuted,    "#ffffff",     DkMuted);
-    } else if (colorName == QStringLiteral("textField")) {
-        setColors(colorInfo,                   Bg,           BgShade,      "#ffffff",     DkButton);
-    } else if (colorName == QStringLiteral("textFieldText")) {
-        setColors(colorInfo,                   Text,         TextMuted,    "#000000",     DkMuted);
     } else if (colorName == QStringLiteral("mapButton")) {
         setColors(colorInfo,                   Navy,         "#585858",    Navy,          "#585858");
     } else if (colorName == QStringLiteral("mapButtonHighlight")) {
@@ -204,31 +167,43 @@ void CustomPlugin::paletteOverride(const QString &colorName, QGCPalette::Palette
     } else if (colorName == QStringLiteral("colorBlue")) {
         setColors(colorInfo,                   Blue,         Blue,         LightSky,      LightSky);
     } else if (colorName == QStringLiteral("missionItemEditor")) {
-        setColors(colorInfo,                   IceBlue,      "#585858",    DkShade,       DkShadeDk);
+        setColors(colorInfo,                   IceBlue,      "#585858",    DkCard,        DkInset);
     } else if (colorName == QStringLiteral("toolStripHoverColor")) {
         setColors(colorInfo,                   "#71bcff",    "#9d9d9d",    Sky,           DkDisabled);
-    } else if (colorName == QStringLiteral("groupBorder")) {
-        setColors(colorInfo,                   Blue,         Border,       DkBorder,      DkDisabled);
-    } else if (colorName == QStringLiteral("brandingPurple")) {
+    } else if (colorName == QStringLiteral("brandPrimary")) {
         // ツールバー左端のメインステータス背景などに使われるブランド色
         setColors(colorInfo,                   Navy,         Navy,         Navy,          Navy);
-    } else if (colorName == QStringLiteral("brandingBlue")) {
+    } else if (colorName == QStringLiteral("brandAccent")) {
         setColors(colorInfo,                   Sky,          PaleSky,      Sky,           PaleSky);
     } else if (colorName == QStringLiteral("mapMissionTrajectory")) {
         setColors(colorInfo,                   PaleSky,      PaleSky,      PaleSky,       PaleSky);
     }
+    // clang-format on
 }
 
 QQmlApplicationEngine* CustomPlugin::createQmlApplicationEngine(QObject* parent)
 {
     _qmlEngine = QGCCorePlugin::createQmlApplicationEngine(parent);
     _qmlEngine->addImportPath("qrc:/qml/Custom/Widgets");
+    _qmlEngine->addImportPath("qrc:/qml/Custom/Plan");
     // TODO: Investigate _qmlEngine->setExtraSelectors({"custom"})
 
-    _selector = new CustomOverrideInterceptor();
-    _qmlEngine->addUrlInterceptor(_selector);
+    _urlInterceptor = new CustomOverrideInterceptor();
+    _qmlEngine->addUrlInterceptor(_urlInterceptor);
 
     return _qmlEngine;
+}
+
+void CustomPlugin::destroyQmlApplicationEngine(QQmlApplicationEngine *qmlEngine)
+{
+    if (qmlEngine && (qmlEngine == _qmlEngine)) {
+        qmlEngine->removeUrlInterceptor(_urlInterceptor);
+        delete _urlInterceptor;
+        _urlInterceptor = nullptr;
+        _qmlEngine = nullptr;
+    }
+
+    QGCCorePlugin::destroyQmlApplicationEngine(qmlEngine);
 }
 
 /*===========================================================================*/
@@ -242,9 +217,8 @@ CustomOverrideInterceptor::CustomOverrideInterceptor()
 QUrl CustomOverrideInterceptor::intercept(const QUrl &url, QQmlAbstractUrlInterceptor::DataType type)
 {
     switch (type) {
-    using DataType = QQmlAbstractUrlInterceptor::DataType;
-    case DataType::QmlFile:
-    case DataType::UrlString:
+    case QQmlAbstractUrlInterceptor::QmlFile:
+    case QQmlAbstractUrlInterceptor::UrlString:
         if (url.scheme() == QStringLiteral("qrc")) {
             const QString origPath = url.path();
             const QString overrideRes = QStringLiteral(":/Custom%1").arg(origPath);
@@ -262,4 +236,40 @@ QUrl CustomOverrideInterceptor::intercept(const QUrl &url, QQmlAbstractUrlInterc
     }
 
     return url;
+}
+
+/*===========================================================================*/
+
+QVariantList CustomPlugin::complexMissionItemNames(Vehicle *vehicle)
+{
+    // Start with the standard set, then append our custom item.
+    QVariantList items = QGCCorePlugin::complexMissionItemNames(vehicle);
+
+    QVariantMap entry;
+    entry[QStringLiteral("canonicalName")]  = QString(PerimeterScanComplexItem::canonicalName);
+    entry[QStringLiteral("translatedName")] = PerimeterScanComplexItem::tr(PerimeterScanComplexItem::canonicalName);
+    items.append(entry);
+
+    return items;
+}
+
+ComplexMissionItem *CustomPlugin::createComplexMissionItem(const QString &complexItemType,
+                                                            PlanMasterController *masterController,
+                                                            bool flyView,
+                                                            const QString &kmlOrShpFile)
+{
+    if (complexItemType == PerimeterScanComplexItem::canonicalName
+            || complexItemType == PerimeterScanComplexItem::jsonComplexItemTypeValue) {
+        return new PerimeterScanComplexItem(masterController, flyView, kmlOrShpFile);
+    }
+    // Fall back to the built-in factory for all standard item types.
+    return QGCCorePlugin::createComplexMissionItem(complexItemType, masterController, flyView, kmlOrShpFile);
+}
+
+QList<PlanCreator *> CustomPlugin::planCreators(PlanMasterController *planMasterController)
+{
+    // Start with the standard creators, then add ours.
+    QList<PlanCreator *> creators = QGCCorePlugin::planCreators(planMasterController);
+    creators.append(new PerimeterScanPlanCreator(planMasterController));
+    return creators;
 }

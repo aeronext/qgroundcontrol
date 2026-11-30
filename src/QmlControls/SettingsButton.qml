@@ -1,12 +1,3 @@
-/****************************************************************************
- *
- * (c) 2009-2020 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -21,7 +12,11 @@ Button {
     autoExclusive:  true
     icon.color:     textColor
 
-    property color textColor: checked || pressed ? qgcPal.buttonHighlightText : qgcPal.buttonText
+    property color textColor: qgcPal.textPrimary
+    property bool expandable: false
+    property bool expanded:   false
+
+    signal toggleExpand()
 
     QGCPalette {
         id:                 qgcPal
@@ -29,9 +24,10 @@ Button {
     }
 
     background: Rectangle {
-        color:      qgcPal.buttonHighlight
-        opacity:    checked || pressed ? 1 : enabled && hovered ? .2 : 0
-        radius:     ScreenTools.defaultFontPixelWidth / 2
+        color:          checked || pressed ? qgcPal.accentSubtle : (enabled && hovered ? qgcPal.windowCard : "transparent")
+        border.width:   checked || pressed ? 1 : 0
+        border.color:   qgcPal.accent
+        radius:         ScreenTools.defaultFontPixelWidth / 2
     }
 
     contentItem: RowLayout {
@@ -50,6 +46,21 @@ Button {
             text:                   control.text
             color:                  control.textColor
             horizontalAlignment:    QGCLabel.AlignLeft
+        }
+
+        QGCColoredImage {
+            visible:    control.expandable
+            source:     "/InstrumentValueIcons/cheveron-right.svg"
+            color:      control.textColor
+            width:      ScreenTools.defaultFontPixelHeight * 0.75
+            height:     width
+            rotation:   control.expanded ? 90 : 0
+
+            MouseArea {
+                anchors.fill: parent
+                anchors.margins: -ScreenTools.defaultFontPixelWidth
+                onClicked: control.toggleExpand()
+            }
         }
     }
 }

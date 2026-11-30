@@ -1,12 +1,3 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 #pragma once
 
 #include <QtCore/QObject>
@@ -115,21 +106,22 @@ public:
 
     DEFINE_QGC_COLOR(window,                        setWindow)
     DEFINE_QGC_COLOR(windowTransparent,             setWindowTransparent)
-    DEFINE_QGC_COLOR(windowShadeLight,              setWindowShadeLight)
-    DEFINE_QGC_COLOR(windowShade,                   setWindowShade)
-    DEFINE_QGC_COLOR(windowShadeDark,               setWindowShadeDark)
-    DEFINE_QGC_COLOR(text,                          setText)
-    DEFINE_QGC_COLOR(windowTransparentText,         setWindowTransparentText)
+    DEFINE_QGC_COLOR(windowPanel, setWindowPanel)
+    DEFINE_QGC_COLOR(windowCard, setWindowCard)
+    DEFINE_QGC_COLOR(windowInset, setWindowInset)
+    DEFINE_QGC_COLOR(borderSubtle, setBorderSubtle)
+    DEFINE_QGC_COLOR(textPrimary, setTextPrimary)
+    DEFINE_QGC_COLOR(textSecondary, setTextSecondary)
+    DEFINE_QGC_COLOR(accent, setAccent)
+    DEFINE_QGC_COLOR(accentSubtle, setAccentSubtle)
+    DEFINE_QGC_COLOR(accentText, setAccentText)
+    DEFINE_QGC_COLOR(errorText, setErrorText)
     DEFINE_QGC_COLOR(warningText,                   setWarningText)
-    DEFINE_QGC_COLOR(button,                        setButton)
-    DEFINE_QGC_COLOR(buttonBorder,                  setButtonBorder)
-    DEFINE_QGC_COLOR(buttonText,                    setButtonText)
-    DEFINE_QGC_COLOR(buttonHighlight,               setButtonHighlight)
-    DEFINE_QGC_COLOR(buttonHighlightText,           setButtonHighlightText)
-    DEFINE_QGC_COLOR(primaryButton,                 setPrimaryButton)
-    DEFINE_QGC_COLOR(primaryButtonText,             setPrimaryButtonText)
-    DEFINE_QGC_COLOR(textField,                     setTextField)
-    DEFINE_QGC_COLOR(textFieldText,                 setTextFieldText)
+    DEFINE_QGC_COLOR(successText, setSuccessText)
+    DEFINE_QGC_COLOR(errorIndicator, setErrorIndicator)
+    DEFINE_QGC_COLOR(warningIndicator, setWarningIndicator)
+    DEFINE_QGC_COLOR(successIndicator, setSuccessIndicator)
+    DEFINE_QGC_COLOR(indicatorText, setIndicatorText)
     DEFINE_QGC_COLOR(mapButton,                     setMapButton)
     DEFINE_QGC_COLOR(mapButtonHighlight,            setMapButtonHighlight)
     DEFINE_QGC_COLOR(mapIndicator,                  setMapIndicator)
@@ -137,8 +129,8 @@ public:
     DEFINE_QGC_COLOR(mapWidgetBorderLight,          setMapWidgetBorderLight)
     DEFINE_QGC_COLOR(mapWidgetBorderDark,           setMapWidgetBorderDark)
     DEFINE_QGC_COLOR(mapMissionTrajectory,          setMapMissionTrajectory)
-    DEFINE_QGC_COLOR(brandingPurple,                setBrandingPurple)
-    DEFINE_QGC_COLOR(brandingBlue,                  setBrandingBlue)
+    DEFINE_QGC_COLOR(brandPrimary,                  setBrandPrimary)
+    DEFINE_QGC_COLOR(brandAccent,                   setBrandAccent)
     DEFINE_QGC_COLOR(colorGreen,                    setColorGreen)
     DEFINE_QGC_COLOR(colorYellow,                   setColorYellow)
     DEFINE_QGC_COLOR(colorYellowGreen,              setColorYellowGreen)
@@ -150,23 +142,14 @@ public:
     DEFINE_QGC_COLOR(alertBorder,                   setAlertBorder)
     DEFINE_QGC_COLOR(alertText,                     setAlertText)
     DEFINE_QGC_COLOR(missionItemEditor,             setMissionItemEditor)
-    DEFINE_QGC_COLOR(statusFailedText,              setstatusFailedText)
-    DEFINE_QGC_COLOR(statusPassedText,              setstatusPassedText)
-    DEFINE_QGC_COLOR(statusPendingText,             setstatusPendingText)
     DEFINE_QGC_COLOR(surveyPolygonInterior,         setSurveyPolygonInterior)
     DEFINE_QGC_COLOR(surveyPolygonTerrainCollision, setSurveyPolygonTerrainCollision)
     DEFINE_QGC_COLOR(toolbarBackground,             setToolbarBackground)
     DEFINE_QGC_COLOR(toolStripFGColor,              setToolStripFGColor)
     DEFINE_QGC_COLOR(toolStripHoverColor,           setToolStripHoverColor)
-    DEFINE_QGC_COLOR(groupBorder,                   setGroupBorder)
+    DEFINE_QGC_COLOR(modifiedParamValue,            setModifiedParamValue)
     DEFINE_QGC_COLOR(photoCaptureButtonColor,       setPhotoCaptureButtonColor)
     DEFINE_QGC_COLOR(videoCaptureButtonColor,       setVideoCaptureButtonColor)
-
-#ifdef QGC_UTM_ADAPTER
-    DEFINE_QGC_COLOR(switchUTMSP,                    setSwitchUTMSP)
-    DEFINE_QGC_COLOR(sliderUTMSP,                    setSliderUTMSP)
-    DEFINE_QGC_COLOR(successNotifyUTMSP,             setSuccessNotifyUTMSP)
-#endif
 
      QGCPalette(QObject* parent = nullptr);
     ~QGCPalette();

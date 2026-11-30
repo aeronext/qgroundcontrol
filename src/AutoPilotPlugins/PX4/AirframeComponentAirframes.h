@@ -1,22 +1,11 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
-
-/// @file
-///     @author Don Gagne <don@thegagnes.com>
-
 #pragma once
 
 #include <QtCore/QList>
 #include <QtCore/QMap>
+#include <QtCore/QString>
 
-/// MVC Controller for AirframeComponent.qml.
+/// \brief MVC Controller for AirframeComponent.qml.
+///
 class AirframeComponentAirframes
 {
 public:
@@ -28,12 +17,21 @@ public:
     typedef struct {
         QString name;
         QString imageResource;
+        QString category;  ///< Copter, Plane, VTOL, Rover or Other
         QList<AirframeInfo_t*> rgAirframeInfo;
     } AirframeType_t;
 
     static QMap<QString, AirframeComponentAirframes::AirframeType_t*>& get();
+
+    /// Airframe types in display order: standard frames first, then the rest
+    /// alphabetically by group name.
+    static QList<AirframeType_t*> sortedTypes();
+
+    /// Type and vehicle name of the airframe with the autostart id. Returns false when there is no such airframe.
+    static bool find(int autostartId, QString& typeName, QString& vehicleName);
+
     static void clear();
-    static void insert(QString& group, QString& image, QString& name, int id);
+    static void insert(QString& group, QString& image, QString& name, int id, const QString& vehicleClass);
 
 protected:
     static QMap<QString, AirframeType_t*> rgAirframeTypes;

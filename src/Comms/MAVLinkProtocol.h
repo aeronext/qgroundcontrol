@@ -1,123 +1,116 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 #pragma once
 
 #include <QtCore/QByteArray>
-#include <QtCore/QLoggingCategory>
+#include <QtCore/QCache>
 #include <QtCore/QObject>
+#include <QtCore/QPair>
 #include <QtCore/QString>
 
 #include "LinkInterface.h"
-#include "MAVLinkLib.h"
+#include "MAVLinkEnums.h"
+#include "MAVLinkMessageType.h"
 
-class QGCTemporaryFile;
+class QFile;
 
-Q_DECLARE_LOGGING_CATEGORY(MAVLinkProtocolLog)
-
-/// MAVLink micro air vehicle protocol reference implementation.
-/// MAVLink is a generic communication protocol for micro air vehicles.
-/// for more information, please see the official website: https://mavlink.io
+/// \brief MAVLink micro air vehicle protocol reference implementation.
+///
 class MAVLinkProtocol : public QObject
 {
     Q_OBJECT
 
 public:
-    /// Constructs an MAVLinkProtocol object.
-    ///     @param parent The parent QObject.
-    explicit MAVLinkProtocol(QObject *parent = nullptr);
+    explicit MAVLinkProtocol(QObject* parent = nullptr);
 
-    /// Destructor for the MAVLinkProtocol class.
     ~MAVLinkProtocol();
 
-    /// Gets the singleton instance of MAVLinkProtocol.
-    ///     @return The singleton instance.
-    static MAVLinkProtocol *instance();
+    static MAVLinkProtocol* instance();
 
     void init();
 
-    /// Get the human-friendly name of this protocol
     static QString getName() { return QStringLiteral("MAVLink protocol"); }
 
-    /// Get the system id of this application
-    int getSystemId() const;
+    quint32 getSystemId() const;
 
-    /// Get the component id of this application
     static int getComponentId() { return MAV_COMP_ID_MISSIONPLANNER; }
 
-    /// Reset the counters for all metadata for this link.
-    void resetMetadataForLink(LinkInterface *link);
+    void resetMetadataForLink(LinkInterface* link);
 
-    /// Suspend/Restart logging during replay.
+    /// Reset sequence tracking so signing transitions don't inflate loss counters.
+    void resetSequenceTracking(LinkInterface* link);
+
     void suspendLogForReplay(bool suspend) { _logSuspendReplay = suspend; }
 
-    /// Checks the temp directory for log files which may have been left there.
-    /// This could happen if QGC crashes without the temp log file being saved.
-    /// Give the user an option to save these orphaned files.
-    void checkForLostLogFiles();
+    /// Removes telemetry logs left behind by a crash. A log is renamed to .tlog as soon as it qualifies for
+    /// saving, so one still in progress never qualified.
+    static void removeOrphanedLogFiles();
+
+    void setLoggingEnabledForTest(bool enabled) { _loggingEnabledForTest = enabled; }
 
 signals:
-    /// Heartbeat received on link
-    void vehicleHeartbeatInfo(LinkInterface *link, int vehicleId, int componentId, int vehicleFirmwareType, int vehicleType);
+    void vehicleHeartbeatInfo(LinkInterface* link, quint32 vehicleId, int componentId, int vehicleFirmwareType,
+                              int vehicleType);
 
-    /// Message received and directly copied via signal
-    void messageReceived(LinkInterface *link, const mavlink_message_t &message);
+    void messageReceived(LinkInterface* link, const mavlink_message_t& message);
 
-    void mavlinkMessageStatus(int sysid, uint64_t totalSent, uint64_t totalReceived, uint64_t totalLoss, float lossPercent);
+    void mavlinkMessageStatus(quint32 sysid, uint64_t totalSent, uint64_t totalReceived, uint64_t totalLoss,
+                              float lossPercent);
 
 public slots:
-    /// Receive bytes from a communication interface and constructs a MAVLink packet
-    ///     @param link The interface to read from
-    void receiveBytes(LinkInterface *link, const QByteArray &data);
+    void receiveBytes(LinkInterface* link, const QByteArray& data);
 
-    /// Log bytes sent from a communication interface and logs a MAVLink packet.
-    /// It can handle multiple links in parallel, as each link has it's own buffer/parsing state machine.
-    ///     @param link The interface to read from
-    void logSentBytes(const LinkInterface *link, const QByteArray &data);
-
-    /// Deletes any log files which are in the temp directory
-    static void deleteTempLogFiles();
+    void logSentBytes(const LinkInterface* link, const QByteArray& data);
 
 private slots:
     void _vehicleCountChanged();
 
 private:
-    void _logData(LinkInterface *link, const mavlink_message_t &message);
+    void _logData(LinkInterface* link, const mavlink_message_t& message);
     bool _closeLogFile();
     void _startLogging();
     void _stopLogging();
+    bool _logFileInProgress() const;
+    /// @return true if the log should be saved under the current settings and armed state
+    bool _keepLog() const;
+    /// Renames the in-progress log as soon as it qualifies for saving, so that it survives a crash without
+    /// any recovery.
+    void _promoteLogFileIfKept();
+    /// Renames the in-progress log to its final .tlog name, leaving it open if it was open.
+    /// @return true if the log has its final name
+    bool _promoteLogFile();
 
-    void _forward(const mavlink_message_t &message);
-    void _forwardSupport(const mavlink_message_t &message);
+    void _forward(const mavlink_message_t& message);
+    void _forwardSupport(const mavlink_message_t& message);
 
-    void _updateCounters(uint8_t mavlinkChannel, const mavlink_message_t &message);
-    bool _updateStatus(LinkInterface *link, const SharedLinkInterfacePtr linkPtr, uint8_t mavlinkChannel, const mavlink_message_t &message);
+    void _updateCounters(uint8_t mavlinkChannel, const mavlink_message_t& message);
+    bool _updateStatus(LinkInterface* link, const SharedLinkInterfacePtr linkPtr, uint8_t mavlinkChannel,
+                       const mavlink_message_t& message);
 
-    void _saveTelemetryLog(const QString &tempLogfile);
-    bool _checkTelemetrySavePath();
+    /// @return What is wrong with saveDirPath as the telemetry log save path, empty if it is usable
+    static QString _telemetrySavePathError(const QString& saveDirPath);
 
-    QGCTemporaryFile * const _tempLogFile = nullptr;
+    QFile* _logFile = nullptr;
 
-    bool _logSuspendError = false;  ///< true: Logging suspended due to error
-    bool _logSuspendReplay = false; ///< true: Logging suspended due to replay
-    bool _vehicleWasArmed = false;  ///< true: Vehicle was armed during log sequence
+    bool _logSuspendError = false;      ///< Logging failed and stays off until the last vehicle is gone
+    bool _logStartErrorShown = false;
+    bool _logKeepCheckPending = false;  ///< The log has not been checked for saving since it opened
+    bool _logPromoteFailed = false;
+    bool _logFinalizePending = false;   ///< A log was opened and not yet saved or deleted by _stopLogging()
+    bool _loggingEnabledForTest = false;
+    bool _logSuspendReplay = false;
+    bool _vehicleWasArmed = false;
 
-    uint8_t _lastIndex[256][256]{};                             ///< Store the last received sequence ID for each system/component pair
-    QSet<QPair<uint8_t,uint8_t>> _firstMessageSeen;
-    uint64_t _totalReceiveCounter[MAVLINK_COMM_NUM_BUFFERS]{};  ///< The total number of successfully received messages
-    uint64_t _totalLossCounter[MAVLINK_COMM_NUM_BUFFERS]{};     ///< Total messages lost during transmission.
-    float _runningLossPercent[MAVLINK_COMM_NUM_BUFFERS]{};      ///< Loss rate
+    /// Per-(channel, sysid, compid) last sequence ID. Channel-scoped so traffic on link A doesn't perturb expected
+    /// sequence on link B (which has independent sequence histories from the same vehicle).
+    QCache<QPair<quint32, uint8_t>, uint8_t> _lastIndex[MAVLINK_COMM_NUM_BUFFERS];
+    uint64_t _totalReceiveCounter[MAVLINK_COMM_NUM_BUFFERS]{};
+    uint64_t _totalLossCounter[MAVLINK_COMM_NUM_BUFFERS]{};
+    float _runningLossPercent[MAVLINK_COMM_NUM_BUFFERS]{};
 
     bool _initialized = false;
 
-    static constexpr const char *_tempLogFileTemplate = "FlightDataXXXXXX"; ///< Template for temporary log file
-    static constexpr const char *_logFileExtension = "mavlink";             ///< Extension for log files
+    /// A log is recorded in the telemetry save directory as "<recording start time>.tlog.inprogress".
+    static constexpr const char* _logStartTimeFormat = "yyyy-MM-dd hh-mm-ss";
+    static constexpr const char* _inProgressLogSuffix = "inprogress";
 
     static constexpr uint8_t kMaxCompId = MAV_COMPONENT_ENUM_END - 1;
 };

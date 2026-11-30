@@ -1,22 +1,11 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- * License for the COPERNICUS dataset hosted on https://terrain-ce.suite.auterion.com/:
- *
- * © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018 provided under
- * COPERNICUS by the European Union and ESA; all rights reserved.
- *
- ****************************************************************************/
-
 #include "ElevationMapProvider.h"
-#include "TerrainTileCopernicus.h"
 
 #include <QtCore/QDir>
 #include <QtCore/QTemporaryFile>
+#include <QtGui/QImage>
+
+#include "QGCTileSet.h"
+#include "TerrainTileCopernicus.h"
 
 int CopernicusElevationProvider::long2tileX(double lon, int z) const
 {
@@ -64,4 +53,17 @@ QGCTileSet CopernicusElevationProvider::getTileCount(int zoom, double topleftLon
 QByteArray CopernicusElevationProvider::serialize(const QByteArray &image) const
 {
     return TerrainTileCopernicus::serializeFromData(image);
+}
+
+QByteArray QGCTerrainElevationProvider::serialize(const QByteArray& image) const
+{
+    QImage tile;
+    const bool usable =
+        tile.loadFromData(image, "PNG") && (tile.width() == kTileSizePixels) && (tile.height() == kTileSizePixels);
+    return usable ? image : QByteArray();
+}
+
+QString QGCTerrainElevationProvider::_getURL(int x, int y, int zoom) const
+{
+    return QStringLiteral("%1/terrarium/%2/%3/%4.png").arg(kProviderURL).arg(zoom).arg(x).arg(y);
 }

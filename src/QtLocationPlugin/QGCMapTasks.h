@@ -1,63 +1,17 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 #pragma once
 
+#include <QtCore/QList>
 #include <QtCore/QObject>
 #include <QtCore/QQueue>
 #include <QtCore/QString>
+#include <QtCore/QStringList>
 
-#include "QGCCacheTile.h"
-#include "QGCCachedTileSet.h"
+#include "QGCMapTaskBase.h"
 #include "QGCTile.h"
+#include "QGCTileCacheTypes.h"
 
-class QGCMapTask : public QObject
-{
-    Q_OBJECT
-
-public:
-    enum class TaskType {
-        taskInit,
-        taskCacheTile,
-        taskFetchTile,
-        taskFetchTileSets,
-        taskCreateTileSet,
-        taskGetTileDownloadList,
-        taskUpdateTileDownloadState,
-        taskDeleteTileSet,
-        taskRenameTileSet,
-        taskPruneCache,
-        taskReset,
-        taskExport,
-        taskImport
-    };
-    Q_ENUM(TaskType);
-
-    explicit QGCMapTask(TaskType type, QObject *parent = nullptr)
-        : QObject(parent)
-        , m_type(type)
-    {}
-    virtual ~QGCMapTask() = default;
-
-    TaskType type() const { return m_type; }
-
-    void setError(const QString &errorString = QString())
-    {
-        emit error(m_type, errorString);
-    }
-
-signals:
-    void error(QGCMapTask::TaskType type, const QString &errorString);
-
-private:
-    const TaskType m_type = TaskType::taskInit;
-};
+struct QGCCacheTile;
+class QGCCachedTileSet;
 
 //-----------------------------------------------------------------------------
 
@@ -92,12 +46,7 @@ public:
         , m_tileSet(tileSet)
         , m_saved(false)
     {}
-    ~QGCCreateTileSetTask()
-    {
-        if (!m_saved) {
-            delete m_tileSet;
-        }
-    }
+    ~QGCCreateTileSetTask();
 
     QGCCachedTileSet *tileSet() { return m_tileSet; }
 
@@ -153,10 +102,7 @@ public:
         : QGCMapTask(TaskType::taskCacheTile, parent)
         , m_tile(tile)
     {}
-    ~QGCSaveTileTask()
-    {
-        delete m_tile;
-    }
+    ~QGCSaveTileTask();
 
     const QGCCacheTile *tile() const { return m_tile; }
     QGCCacheTile *tile() { return m_tile; }
@@ -298,6 +244,43 @@ private:
 
 //-----------------------------------------------------------------------------
 
+/// Records a provider's data version. If its cached tiles belong to another one, deletes them and
+/// the provider's offline tile sets.
+class QGCUpdateDataVersionTask : public QGCMapTask
+{
+    Q_OBJECT
+
+public:
+    QGCUpdateDataVersionTask(const QString& type, const QString& version, QObject* parent = nullptr)
+        : QGCMapTask(TaskType::taskUpdateDataVersion, parent)
+        , m_type(type)
+        , m_version(version)
+    {}
+
+    ~QGCUpdateDataVersionTask() = default;
+
+    QString mapType() const { return m_type; }
+
+    QString version() const { return m_version; }
+
+    void setVersionUpdated(bool tilesDeleted, const QList<quint64>& deletedSetIDs, const QStringList& deletedSetNames)
+    {
+        emit versionUpdated(tilesDeleted, deletedSetIDs, deletedSetNames);
+    }
+
+signals:
+    /// @param tilesDeleted true if the cache held tiles of another version, now deleted
+    /// @param deletedSetIDs the offline tile sets of the provider, deleted too
+    /// @param deletedSetNames their names, in the same order
+    void versionUpdated(bool tilesDeleted, const QList<quint64>& deletedSetIDs, const QStringList& deletedSetNames);
+
+private:
+    const QString m_type;
+    const QString m_version;
+};
+
+//-----------------------------------------------------------------------------
+
 class QGCResetTask : public QGCMapTask
 {
     Q_OBJECT
@@ -324,14 +307,14 @@ class QGCExportTileTask : public QGCMapTask
     Q_OBJECT
 
 public:
-    explicit QGCExportTileTask(const QList<QGCCachedTileSet*> &sets, const QString &path, QObject *parent = nullptr)
+    explicit QGCExportTileTask(const QList<TileSetRecord> &sets, const QString &path, QObject *parent = nullptr)
         : QGCMapTask(TaskType::taskExport, parent)
         , m_sets(sets)
         , m_path(path)
     {}
     ~QGCExportTileTask() = default;
 
-    QList<QGCCachedTileSet*> sets() const { return m_sets; }
+    const QList<TileSetRecord> &sets() const { return m_sets; }
     QString path() const { return m_path; }
 
     void setExportCompleted()
@@ -349,7 +332,7 @@ signals:
     void actionProgress(int percentage);
 
 private:
-    const QList<QGCCachedTileSet*> m_sets;
+    const QList<TileSetRecord> m_sets;
     const QString m_path;
 };
 
@@ -376,6 +359,8 @@ public:
         emit actionCompleted();
     }
 
+    void setTilesLeftOut(quint64 count) { emit tilesLeftOut(count); }
+
     void setProgress(int percentage)
     {
         m_progress = percentage;
@@ -385,6 +370,8 @@ public:
 signals:
     void actionCompleted();
     void actionProgress(int percentage);
+    /// The import left out tiles whose data version the file does not record as this cache's
+    void tilesLeftOut(quint64 count);
 
 private:
     const QString m_path;

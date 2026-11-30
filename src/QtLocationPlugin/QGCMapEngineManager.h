@@ -1,23 +1,13 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 #pragma once
 
-#include <QtCore/QLoggingCategory>
 #include <QtQmlIntegration/QtQmlIntegration>
 
 #include "QGCTileSet.h"
-#include "QGCMapTasks.h"
-
-Q_DECLARE_LOGGING_CATEGORY(QGCMapEngineManagerLog)
+#include "QGCMapTaskBase.h"
 
 class QGCCachedTileSet;
+class QGCImportTileTask;
+class QGCCompressionJob;
 class QmlObjectListModel;
 
 class QGCMapEngineManager : public QObject
@@ -58,8 +48,16 @@ public:
     Q_INVOKABLE bool exportSets(const QString &path = QString());
     Q_INVOKABLE bool findName(const QString &name) const;
     Q_INVOKABLE bool importSets(const QString &path = QString());
+
+    /// Import tile sets from an archive file (.zip, .tar.gz, etc.)
+    /// If the path is an archive, it will be extracted first, then imported.
+    /// @param archivePath Path to the archive file
+    /// @return true if import/extraction started successfully
+    Q_INVOKABLE bool importArchive(const QString &archivePath);
     Q_INVOKABLE QString getUniqueName() const;
     Q_INVOKABLE void deleteTileSet(QGCCachedTileSet *tileSet);
+    /// Loads the tile sets. One that is listed already keeps its object, which the page and an
+    /// open editor are bound to: it is brought up to date, unless it is downloading.
     Q_INVOKABLE void loadTileSets();
     Q_INVOKABLE void renameTileSet(QGCCachedTileSet *tileSet, const QString &newName);
     Q_INVOKABLE void resetAction() { setImportAction(ImportAction::ActionNone); }
@@ -71,6 +69,9 @@ public:
     Q_INVOKABLE static QString loadSetting(const QString &key, const QString &defaultValue);
     Q_INVOKABLE static QStringList mapTypeList(const QString &provider);
     Q_INVOKABLE static void saveSetting(const QString &key, const QString &value);
+
+    /// Drops from the list the tile sets that the tile cache deleted for their data version
+    void removeDeletedTileSets(const QList<quint64>& setIDs);
 
     ImportAction importAction() const { return _importAction; }
     int actionProgress() const { return _actionProgress; }
@@ -108,13 +109,26 @@ public slots:
 private slots:
     void _actionCompleted();
     void _actionProgressHandler(int percentage) { setActionProgress(percentage); }
-    void _resetCompleted() { loadTileSets(); }
+
+    void _importLeftOutTiles(quint64 count);
+
+    void _resetCompleted() { _reloadTileSets(); }
     void _tileSetDeleted(quint64 setID);
-    void _tileSetFetched(QGCCachedTileSet *tileSets);
+    void _tileSetFetched(QGCCachedTileSet* tileSets);
     void _tileSetSaved(QGCCachedTileSet *set);
     void _updateTotals(quint32 totaltiles, quint64 totalsize, quint32 defaulttiles, quint64 defaultsize);
+    void _handleExtractionProgress(qreal progress);
+    void _handleExtractionFinished(bool success);
 
 private:
+    /// @param anew true to list new objects for every set, as when the cache was replaced or reset
+    void _fetchTileSets(bool anew);
+    /// Loads every tile set anew: for when their ids no longer stand for the same sets
+    void _reloadTileSets();
+    QGCCachedTileSet* _listedTileSet(quint64 setID) const;
+    /// An import of a tile cache file, connected as every import is. Not queued yet.
+    QGCImportTileTask* _newImportTask(const QString& path);
+
     QmlObjectListModel *_tileSets = nullptr;
     QGCTileSet _imageSet;
     QGCTileSet _elevationSet;
@@ -130,6 +144,8 @@ private:
     QString _errorMessage;
     bool _fetchElevation = true;
     bool _importReplace = false;
+    QGCCompressionJob *_extractionJob = nullptr;
+    QString _extractionOutputDir;
 
     static constexpr const char *kQmlOfflineMapKeyName = "QGCOfflineMap";
 };

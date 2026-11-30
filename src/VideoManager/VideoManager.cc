@@ -1,66 +1,108 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 #include "VideoManager.h"
-#include "AppSettings.h"
-#include "MavlinkCameraControl.h"
-#include "MultiVehicleManager.h"
-#include "QGCApplication.h"
-#include "QGCCameraManager.h"
-#include "QGCCorePlugin.h"
-#include "QGCLoggingCategory.h"
-#include "SettingsManager.h"
-#include "SubtitleWriter.h"
-#include "Vehicle.h"
-#include "VideoReceiver.h"
-#include "VideoSettings.h"
-#ifdef QGC_GST_STREAMING
-#include "GStreamer.h"
-#else
-#include "VideoItemStub.h"
-#endif
-#include "QtMultimediaReceiver.h"
-#include "UVCReceiver.h"
+
+#include <algorithm>
+#include <chrono>
+#include <optional>
+#include <utility>
 
 #include <QtCore/QApplicationStatic>
-#include <QtCore/QDir>
-#include <QtQml/QQmlEngine>
-#include <QtQuick/QQuickItem>
-#include <QtQuick/QQuickWindow>
-#include <QtCore/QTimer>
+#include <QtCore/QDateTime>
+#include <QtCore/QScopedValueRollback>
+#include <QtCore/QUrl>
+#include <QtGui/QGuiApplication>
+
+#include "AppMessages.h"
+#include "AppSettings.h"
+#include "Fact.h"
+#include "QGCCorePlugin.h"
+#include "QGCLoggingCategory.h"
+#include "QGCNetworkAvailabilityMonitor.h"
+#include "QGCVideoStreamInfo.h"
+#include "SettingsManager.h"
+#include "UVCCameraController.h"
+#include "UVCDevices.h"
+#include "VideoBackend.h"
+#include "VideoBackendInit.h"
+#include "VideoReceiver.h"
+#include "VideoRecordingService.h"
+#include "VideoSettings.h"
+#include "VideoStreamController.h"
+#include "VideoStreamResolver.h"
+#include "VideoStreamUri.h"
+#include "VideoTelemetryOverlay.h"
+
+#if defined(Q_OS_ANDROID)
+#include "AndroidInterface.h"
+#endif
 
 QGC_LOGGING_CATEGORY(VideoManagerLog, "Video.VideoManager")
 
-static constexpr const char *kFileExtension[VideoReceiver::FILE_FORMAT_MAX + 1] = {
-    "mkv",
-    "mov",
-    "mp4"
-};
+namespace {
+
+// What VideoSettings::maxVideoTiles allows: as many tiles as fit beside the main picture.
+constexpr uint kMaxVideoTiles = 4;
+
+/// What only one stream at a time can be played at: the local port of a stream that is listened for, else its URI.
+QString streamAddress(const QString& uri)
+{
+    const QUrl url(uri);
+    const std::optional<VideoStreamUri::Transport> transport = VideoStreamUri::transportFor(url);
+    return (transport && VideoStreamUri::listens(*transport)) ? QStringLiteral("udp:%1").arg(url.port()) : uri;
+}
+
+}  // namespace
 
 Q_APPLICATION_STATIC(VideoManager, _videoManagerInstance);
 
-VideoManager::VideoManager(QObject *parent)
+VideoManager::VideoManager(QObject* parent)
     : QObject(parent)
-    , _subtitleWriter(new SubtitleWriter(this))
     , _videoSettings(SettingsManager::instance()->videoSettings())
+    , _uvcCamera(new UVCCameraController(this))
+    , _primaryStream(new VideoStreamController(VideoStreamController::Role::Primary, _videoSettings, this))
+    , _thermalStream(new VideoStreamController(VideoStreamController::Role::Thermal, _videoSettings, this))
+    , _cameraSource(new VideoStreamController(VideoStreamController::Role::Camera, _videoSettings, this, _uvcCamera))
+    , _sources{_primaryStream, _thermalStream, _cameraSource}
+    , _measuredSource(_primaryStream)
+    , _recordingService(new VideoRecordingService(_sources, this))
+    , _telemetryOverlay(new VideoTelemetryOverlay(_videoSettings->showTelemetryOverlay(), this))
+    , _receiverFactory([](QObject* owner) { return QGCCorePlugin::instance()->createVideoReceiver(owner); })
+    , _cameraAttached(&UVCDevices::deviceExists)
+    , _vehicleStreams(new VehicleVideoStreams(this))
+    , _backendInit(new VideoBackendInit(this))
 {
     qCDebug(VideoManagerLog) << this;
 
-    (void) qRegisterMetaType<VideoReceiver::STATUS>("STATUS");
-
-#ifdef QGC_GST_STREAMING
-    if (!GStreamer::initialize()) {
-        qCCritical(VideoManagerLog) << "Failed To Initialize GStreamer";
+    for (VideoStreamController* source : std::as_const(_sources)) {
+        _connectSource(source);
     }
-#else
-    (void) qmlRegisterType<VideoItemStub>("org.freedesktop.gstreamer.Qt6GLVideoItem", 1, 0, "GstGLQt6VideoItem");
+    (void) connect(_recordingService, &VideoRecordingService::recordingChanged, this, &VideoManager::recordingChanged);
+    // A camera plugged in or unplugged changes whether the camera source has one to run.
+    (void) connect(_uvcCamera, &UVCCameraController::camerasChanged, this, [this] {
+        _updateState();
+        _cameraSource->scheduleApply();
+    });
+    (void) connect(_telemetryOverlay, &VideoTelemetryOverlay::textChanged, this,
+                   &VideoManager::telemetryOverlayTextChanged);
+    (void) connect(_vehicleStreams, &VehicleVideoStreams::vehicleChanged, this, &VideoManager::_onVehicleChanged);
+    (void) connect(_vehicleStreams, &VehicleVideoStreams::streamsChanged, this, &VideoManager::_setAdvertisedStreams);
+    (void) connect(_vehicleStreams, &VehicleVideoStreams::armedChanged, this, &VideoManager::_onArmedChanged);
+    (void) connect(_vehicleStreams, &VehicleVideoStreams::communicationLostChanged, this,
+                   &VideoManager::_communicationLostChanged);
+    (void) connect(_backendInit, &VideoBackendInit::finished, this, &VideoManager::_onBackendInitFinished);
+#if defined(Q_OS_ANDROID) || defined(Q_OS_IOS)
+    // A mobile app in the background shows nothing, and decoding there costs the battery. A desktop app's windows
+    // stay in view without the focus.
+    (void) connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, &VideoManager::_onApplicationStateChanged);
 #endif
+#if defined(Q_OS_ANDROID)
+    // Android cuts the network of an app in the background, which would end a recording there.
+    (void) connect(this, &VideoManager::recordingChanged, this, [](bool recording) {
+        AndroidInterface::setBackgroundWork(AndroidInterface::BackgroundWork::VideoRecording, recording);
+    });
+#endif
+
+    _connectSettings();
+    _updateState();
 }
 
 VideoManager::~VideoManager()
@@ -68,14 +110,217 @@ VideoManager::~VideoManager()
     qCDebug(VideoManagerLog) << this;
 }
 
-VideoManager *VideoManager::instance()
+VideoManager* VideoManager::instance()
 {
     return _videoManagerInstance();
 }
 
-void VideoManager::init(QQuickWindow *mainWindow)
+void VideoManager::_onApplicationStateChanged(Qt::ApplicationState state)
 {
-    if (_initialized) {
+    // Inactive is in view without the focus, as beside another app or under a system dialog.
+    const bool suspended = (state == Qt::ApplicationHidden) || (state == Qt::ApplicationSuspended);
+    if (suspended == _displaySuspended) {
+        return;
+    }
+    _displaySuspended = suspended;
+    qCDebug(VideoManagerLog) << (suspended ? "In the background: display suspended" : "Display resumed");
+    for (VideoStreamController* source : std::as_const(_sources)) {
+        source->setDisplaySuspended(suspended);
+    }
+}
+
+void VideoManager::_connectSource(VideoStreamController* source)
+{
+    (void) connect(source, &VideoStreamController::decodingChanged, this, [this, source] {
+        if (source == _primaryStream) {
+            emit decodingChanged();
+        }
+    });
+    (void) connect(source, &VideoStreamController::streamInfoChanged, this, &VideoManager::_updateState);
+    // The thermal stream's camera is asked for it only while it is in use.
+    (void) connect(source, &VideoStreamController::idleChanged, this, &VideoManager::_updateState);
+    for (const auto changed : {&VideoStreamController::statsChanged, &VideoStreamController::decodingChanged,
+                               &VideoStreamController::streamInfoChanged, &VideoStreamController::tileChanged}) {
+        (void) connect(source, changed, this, &VideoManager::_updateSourceSummary);
+    }
+    (void) connect(source, &VideoStreamController::errorOccurred, this, [source](const QString& message) {
+        qCWarning(VideoManagerLog) << source->name() << message;
+        QGC::showAppMessage(message);
+    });
+}
+
+void VideoManager::_updateSourceSummary()
+{
+    int tileCount = 0;
+    VideoStreamController* measured = nullptr;
+    VideoStreamController* measuredInTile = nullptr;
+    bool degraded = false;
+    for (VideoStreamController* source : std::as_const(_sources)) {
+        const VideoStreamStats stats = source->stats();
+        if (source->tile()) {
+            ++tileCount;
+        }
+        if (stats.valid) {
+            VideoStreamController*& first = source->tile() ? measuredInTile : measured;
+            if (!first) {
+                first = source;
+            }
+        }
+        // A stream that isn't decoded, as the thermal stream while its view is off, shows no frames to compare with
+        // the frame rate its camera advertises.
+        const QGCVideoStreamInfo* const streamInfo = source->decoding() ? source->streamInfo() : nullptr;
+        degraded = degraded || stats.degraded(streamInfo ? streamInfo->framerate() : 0.0);
+    }
+    if (!measured) {
+        measured = measuredInTile ? measuredInTile : _primaryStream;
+    }
+
+    if (tileCount != _tileCount) {
+        _tileCount = tileCount;
+        emit tileCountChanged();
+    }
+    if (measured != _measuredSource) {
+        _measuredSource = measured;
+        emit measuredSourceChanged();
+    }
+    if (degraded != _degraded) {
+        _degraded = degraded;
+        emit degradedChanged();
+    }
+}
+
+void VideoManager::_connectSettings()
+{
+    // The choice of the camera as the main picture was of the camera the tile had: another one starts in the tile.
+    // Connected before the reactions, which then find both settings as they are to be.
+    (void) connect(_videoSettings->uvcTileCamera(), &Fact::rawValueChanged, this,
+                   [this] { _videoSettings->uvcTileCameraAsMainPicture()->setRawValue(false); });
+
+    // How a change to a video setting reaches the sources. Not listed: forcedAspectRatio, which each
+    // VideoStreamController follows itself; videoFit and gridLines, read by QML; showTelemetryOverlay, read by
+    // VideoTelemetryOverlay; recordingFormat, uvcRecordingCodec and uvcRecordingQuality, read when a recording starts;
+    // enableStorageLimit and maxVideoSize, read when one starts and each minute while it runs; uvcCameraFormat,
+    // uvcCameraRotation, uvcCameraMirror, uvcWhiteBalance, uvcZoom, uvcExposureCompensation and uvcFocusMode, which go
+    // to the USB camera (below).
+
+    // Live: the sources resolve their config again. VideoReceiver restarts for a changed config, except for a change
+    // of autoReconnect alone, which applies at once.
+    const auto reconfigure = [this] {
+        _updateState();
+        for (VideoStreamController* source : std::as_const(_sources)) {
+            source->scheduleApply();
+        }
+    };
+    for (Fact* const fact : {_videoSettings->videoSource(), _videoSettings->udpUrl(), _videoSettings->tcpUrl(),
+                             _videoSettings->rtspUrl(), _videoSettings->rtspTimeout(), _videoSettings->lowLatencyMode(),
+                             _videoSettings->rtpJitterLatencyMs(), _videoSettings->softwareDecoderThreads(),
+                             _videoSettings->rtspAutoReconnect(), _videoSettings->disableWhenDisarmed(),
+                             // Which sources there are, and what the camera source plays.
+                             _videoSettings->maxVideoTiles(), _videoSettings->uvcTileCamera(),
+                             _videoSettings->uvcTileCameraAsMainPicture()}) {
+        (void) connect(fact, &Fact::rawValueChanged, this, reconfigure);
+    }
+
+    // Construct-only properties of the display sink: the sources restart, which rebuilds a stream's sink.
+    for (Fact* const fact : {_videoSettings->videoConversionElement(), _videoSettings->forceCpuVideoPath()}) {
+        (void) connect(fact, &Fact::rawValueChanged, this, &VideoManager::_restartSources);
+    }
+
+    // The decoder ranks, which are global: once the backend is ready they are applied again, and the sources restart
+    // so the streams' new pipelines pick decoders by them.
+    (void) connect(_videoSettings->forceVideoDecoder(), &Fact::rawValueChanged, this, [this](const QVariant& value) {
+        // Until then, _onBackendInitFinished() applies the setting.
+        if (_backendInit->state() == VideoBackendInit::State::Ready) {
+            VideoBackend::instance().applyDecoderPriorities(videoDecoderOptionFromSetting(value.toInt()));
+        }
+        _restartSources();
+    });
+
+    // Which receiver plays the streams: each stream gets a new one.
+    (void) connect(_videoSettings->videoBackend(), &Fact::rawValueChanged, this, [this] {
+        {
+            // A receiver that is recording runs the event loop as it goes: the sources stay as they are until each has
+            // let go of its own.
+            const QScopedValueRollback<bool> sourcesHeld(_updatingState, true);
+            for (VideoStreamController* source : std::as_const(_sources)) {
+                source->setReceiver(nullptr);
+            }
+        }
+        if (_backendInit->isFinished() && _hasMainWindow) {
+            _createVideoReceivers();
+        }
+        if (!_updatingState && _updateStatePending) {
+            _updateState();
+        }
+    });
+
+    Fact* const uvcCameraFormat = _videoSettings->uvcCameraFormat();
+    _uvcCamera->setFormat(uvcCameraFormat->rawValue().toString());
+    (void) connect(uvcCameraFormat, &Fact::rawValueChanged, this,
+                   [this](const QVariant& value) { _uvcCamera->setFormat(value.toString()); });
+    const auto offerUvcCameraFormats = [this] { _videoSettings->offerCameraFormats(_uvcCamera->formats()); };
+    offerUvcCameraFormats();
+    (void) connect(_uvcCamera, &UVCCameraController::formatsChanged, this, offerUvcCameraFormats);
+
+    const auto applyUvcTransform = [this] {
+        const int rotation = _videoSettings->uvcCameraRotation()->rawValue().toInt();
+        const bool mirrored = _videoSettings->uvcCameraMirror()->rawValue().toBool();
+        // On display, and in the camera's photos. uvcCameraRotation's values are degrees, as QtVideo::Rotation's are.
+        _cameraSource->setTransform(rotation, mirrored);
+        _uvcCamera->setTransform(static_cast<QtVideo::Rotation>(rotation), mirrored);
+    };
+    applyUvcTransform();
+    (void) connect(_videoSettings->uvcCameraRotation(), &Fact::rawValueChanged, this, applyUvcTransform);
+    (void) connect(_videoSettings->uvcCameraMirror(), &Fact::rawValueChanged, this, applyUvcTransform);
+
+    const auto applyUvcControls = [this] {
+        UVCCameraController::Controls controls;
+        // uvcWhiteBalance's and uvcFocusMode's values are QCamera's.
+        controls.whiteBalance =
+            static_cast<QCamera::WhiteBalanceMode>(_videoSettings->uvcWhiteBalance()->rawValue().toInt());
+        controls.zoom = _videoSettings->uvcZoom()->rawValue().toFloat();
+        controls.exposureCompensation = _videoSettings->uvcExposureCompensation()->rawValue().toFloat();
+        controls.focusMode = static_cast<QCamera::FocusMode>(_videoSettings->uvcFocusMode()->rawValue().toInt());
+        _uvcCamera->setControls(controls);
+    };
+    applyUvcControls();
+    for (Fact* const fact : {_videoSettings->uvcWhiteBalance(), _videoSettings->uvcZoom(),
+                             _videoSettings->uvcExposureCompensation(), _videoSettings->uvcFocusMode()}) {
+        (void) connect(fact, &Fact::rawValueChanged, this, applyUvcControls);
+    }
+}
+
+void VideoManager::startVideoBackendInit()
+{
+    _backendInit->start();
+}
+
+bool VideoManager::waitForVideoBackendReady()
+{
+    return _backendInit->waitUntilFinished();
+}
+
+void VideoManager::_onBackendInitFinished(bool ready)
+{
+    if (ready) {
+        _videoSettings->pruneUnavailableDecoders();
+        // Also for a setting that was just pruned, which its own handler applied already: the ranks are the same.
+        VideoBackend::instance().applyDecoderPriorities(
+            videoDecoderOptionFromSetting(_videoSettings->forceVideoDecoder()->rawValue().toInt()));
+        qCDebug(VideoManagerLog) << "video backend ready";
+    } else {
+        qCCritical(VideoManagerLog) << "video initialization failed";
+        QGC::showAppMessage(VideoBackend::instance().initFailureMessage());
+    }
+    // After a failure the backend makes the receivers that need no initialization.
+    if (_hasMainWindow) {
+        _createVideoReceivers();
+    }
+}
+
+void VideoManager::init(QQuickWindow* mainWindow)
+{
+    if (_hasMainWindow) {
         qCDebug(VideoManagerLog) << "Video Manager already initialized";
         return;
     }
@@ -84,249 +329,159 @@ void VideoManager::init(QQuickWindow *mainWindow)
         qCCritical(VideoManagerLog) << "Failed To Init Video Manager - mainWindow is NULL";
         return;
     }
-    _mainWindow = mainWindow;
 
-    // TODO: VideoSettings _configChanged/streamConfiguredChanged
-    (void) connect(_videoSettings->videoSource(), &Fact::rawValueChanged, this, &VideoManager::_videoSourceChanged);
-    (void) connect(_videoSettings->udpUrl(), &Fact::rawValueChanged, this, &VideoManager::_videoSourceChanged);
-    (void) connect(_videoSettings->rtspUrl(), &Fact::rawValueChanged, this, &VideoManager::_videoSourceChanged);
-    (void) connect(_videoSettings->tcpUrl(), &Fact::rawValueChanged, this, &VideoManager::_videoSourceChanged);
-    (void) connect(_videoSettings->aspectRatio(), &Fact::rawValueChanged, this, &VideoManager::aspectRatioChanged);
-    (void) connect(_videoSettings->lowLatencyMode(), &Fact::rawValueChanged, this, [this](const QVariant &value) { Q_UNUSED(value); _restartAllVideos(); });
-    (void) connect(MultiVehicleManager::instance(), &MultiVehicleManager::activeVehicleChanged, this, &VideoManager::_setActiveVehicle);
+    VideoBackend::instance().onMainWindowReady(mainWindow);
+    (void) connect(SettingsManager::instance()->appSettings()->gstDebugLevel(), &Fact::rawValueChanged, this,
+                   [](const QVariant& value) { VideoBackend::instance().setDebugLevel(value.toInt()); });
 
-    (void) connect(this, &VideoManager::autoStreamConfiguredChanged, this, &VideoManager::_videoSourceChanged);
+    _vehicleStreams->followActiveVehicle();
+    _followNetwork(new QGCNetworkAvailabilityMonitor(this));
 
-    _mainWindow->scheduleRenderJob(new FinishVideoInitialization(), QQuickWindow::AfterSynchronizingStage);
-
-    _initialized = true;
+    _onMainWindowReady();
 }
 
-void VideoManager::_initAfterQmlIsReady()
+void VideoManager::_onMainWindowReady()
 {
-    if (_initAfterQmlIsReadyDone) {
-        qCWarning(VideoManagerLog) << "_initAfterQmlIsReady called multiple times";
+    _hasMainWindow = true;
+    // The receivers need the backend and nothing from QML: the VideoOutputs register themselves whenever they exist.
+    startVideoBackendInit();
+    if (_backendInit->isFinished()) {
+        _createVideoReceivers();
+    }
+}
+
+void VideoManager::_createVideoReceivers()
+{
+    if (_cleanedUp) {
         return;
     }
-    if (!_mainWindow) {
-        qCCritical(VideoManagerLog) << "_initAfterQmlIsReady called with NULL mainWindow";
-        return;
-    }
-    _initAfterQmlIsReadyDone = true;
-
-    qCDebug(VideoManagerLog) << "_initAfterQmlIsReady";
-
-    static const QStringList videoStreamList = {
-        "videoContent",
-        "thermalVideo"
-    };
-    for (const QString &streamName : videoStreamList) {
-        VideoReceiver *receiver = QGCCorePlugin::instance()->createVideoReceiver(this);
-        if (!receiver) {
+    for (VideoStreamController* source : std::as_const(_sources)) {
+        // The camera source has its own.
+        if (source->receiver()) {
             continue;
         }
-        receiver->setName(streamName);
+        VideoReceiver* const receiver = _receiverFactory(source);
+        if (!receiver) {
+            qCDebug(VideoManagerLog) << "No video receiver for" << source->name();
+            continue;
+        }
+        source->setReceiver(receiver);
+    }
+}
 
-        _initVideoReceiver(receiver, _mainWindow);
+void VideoManager::_restartSources()
+{
+    for (VideoStreamController* source : std::as_const(_sources)) {
+        source->restart();
     }
 }
 
 void VideoManager::cleanup()
 {
-    for (VideoReceiver *receiver : std::as_const(_videoReceivers)) {
-        QGCCorePlugin::instance()->releaseVideoSink(receiver->sink());
+    // Latched first: the waits below run the event loop, and what it delivers (the backend's init finishing, a setting
+    // or a camera changing) must not bring back what this takes down.
+    _cleanedUp = true;
+    // Receivers must die here, not in ~VideoManager: that runs inside ~QCoreApplication, where queued events are no
+    // longer delivered, so a receiver's worker thread never gets its quit task and the destructor waits forever. The
+    // camera stops here too: Qt Multimedia's backend goes away with the application, before ~VideoManager.
+    for (VideoStreamController* source : std::as_const(_sources)) {
+        source->shutDown();
     }
 }
 
-void VideoManager::_cleanupOldVideos()
+void VideoManager::startVideo()
 {
-    if (!SettingsManager::instance()->videoSettings()->enableStorageLimit()->rawValue().toBool()) {
-        return;
-    }
+    qCDebug(VideoManagerLog) << "startVideo";
 
-    const QString savePath = SettingsManager::instance()->appSettings()->videoSavePath();
-    QDir videoDir = QDir(savePath);
-    videoDir.setFilter(QDir::Files | QDir::Readable | QDir::NoSymLinks | QDir::Writable);
-    videoDir.setSorting(QDir::Time);
+    _videoStopped = false;
+    _restartedWhileDisarmed = true;
+    _updateState();
+    _restartSources();
+}
 
-    QStringList nameFilters;
-    for (size_t i = 0; i < std::size(kFileExtension); i++) {
-        nameFilters << QStringLiteral("*.") + kFileExtension[i];
-    }
+void VideoManager::stopVideo()
+{
+    qCDebug(VideoManagerLog) << "stopVideo";
 
-    videoDir.setNameFilters(nameFilters);
-    QFileInfoList vidList = videoDir.entryInfoList();
-    if (vidList.isEmpty()) {
-        return;
-    }
-
-    uint64_t total = 0;
-    for (const QFileInfo &video : std::as_const(vidList)) {
-        total += video.size();
-    }
-
-    const uint64_t maxSize = SettingsManager::instance()->videoSettings()->maxVideoSize()->rawValue().toUInt() * qPow(1024, 2);
-    while ((total >= maxSize) && !vidList.isEmpty()) {
-        const QFileInfo info = vidList.takeLast();
-        total -= info.size();
-        const QString path = info.filePath();
-        qCDebug(VideoManagerLog) << "Removing old video file:" << path;
-        (void) QFile::remove(path);
+    _videoStopped = true;
+    _updateState();
+    for (VideoStreamController* source : std::as_const(_sources)) {
+        source->stop();
     }
 }
 
-void VideoManager::startRecording(const QString &videoFile)
+void VideoManager::startRecording(const QString& baseName)
 {
-    const VideoReceiver::FILE_FORMAT fileFormat = static_cast<VideoReceiver::FILE_FORMAT>(_videoSettings->recordingFormat()->rawValue().toInt());
-    if (!VideoReceiver::isValidFileFormat(fileFormat)) {
-        qgcApp()->showAppMessage(tr("Invalid video format defined."));
-        return;
-    }
-
-    _cleanupOldVideos();
-
-    const QString savePath = SettingsManager::instance()->appSettings()->videoSavePath();
-    if (savePath.isEmpty()) {
-        qgcApp()->showAppMessage(tr("Unabled to record video. Video save path must be specified in Settings."));
-        return;
-    }
-
-    const QString videoFileUrl = videoFile.isEmpty() ? QDateTime::currentDateTime().toString("yyyy-MM-dd_hh.mm.ss") : videoFile;
-    const QString ext = kFileExtension[fileFormat];
-
-    const QString videoFileNameTemplate = savePath + "/" + videoFileUrl + ".%1" + ext;
-
-    for (VideoReceiver *receiver : std::as_const(_videoReceivers)) {
-        if (!receiver->started()) {
-            qCDebug(VideoManagerLog) << "Video receiver is not ready.";
-            continue;
-        }
-        const QString streamName = (receiver->name() == QStringLiteral("videoContent")) ? "" : (receiver->name() + ".");
-        const QString videoFileName = videoFileNameTemplate.arg(streamName);
-        receiver->startRecording(videoFileName, fileFormat);
-    }
+    _recordingService->startRecording(baseName);
 }
 
 void VideoManager::stopRecording()
 {
-    for (VideoReceiver *receiver : std::as_const(_videoReceivers)) {
-        receiver->stopRecording();
-    }
+    _recordingService->stopRecording();
 }
 
-void VideoManager::grabImage(const QString &imageFile)
+void VideoManager::grabImage(const QString& imageFile)
 {
-    if (imageFile.isEmpty()) {
-        _imageFile = SettingsManager::instance()->appSettings()->photoSavePath();
-        _imageFile += QStringLiteral("/") + QDateTime::currentDateTime().toString("yyyy-MM-dd_hh.mm.ss.zzz") + QStringLiteral(".jpg");
-    } else {
-        _imageFile = imageFile;
+    // One reading of the clock names the file and dates its EXIF data.
+    const QDateTime now = QDateTime::currentDateTime();
+    QString file = imageFile;
+    if (file.isEmpty()) {
+        const QString directory = SettingsManager::instance()->appSettings()->photoSavePath();
+        if (directory.isEmpty()) {
+            QGC::showAppMessage(tr("Unable to save the photo. The save path must be specified in Settings."));
+            return;
+        }
+        file = QStringLiteral("%1/%2.jpg").arg(directory, now.toString(QStringLiteral("yyyy-MM-dd_hh.mm.ss.zzz")));
     }
 
-    emit imageFileChanged(_imageFile);
+    VideoScreenshot::Exif exif;
+    exif.taken = now;
+    exif.position = _vehicleStreams->position();
 
-    for (VideoReceiver *receiver : std::as_const(_videoReceivers)) {
-        receiver->takeScreenshot(_imageFile);
-        // QSharedPointer<QQuickItemGrabResult> result = receiver->widget()->grabToImage(const QSize &targetSize = QSize())
-    }
-}
-
-double VideoManager::aspectRatio() const
-{
-    for (VideoReceiver *receiver : _videoReceivers) {
-        QGCVideoStreamInfo *pInfo = receiver->videoStreamInfo();
-        if (!receiver->isThermal() && pInfo && !pInfo->isThermal()) {
-            return pInfo->aspectRatio();
+    bool taken = false;
+    for (VideoStreamController* source : std::as_const(_sources)) {
+        // The main picture and the thermal stream with it: not the tiles.
+        if (!source->tile() && source->canTakeScreenshot()) {
+            taken = source->takeScreenshot(source->taggedFile(file), exif) || taken;
         }
     }
-
-    // FIXME: use _videoReceiver->videoSize() to calculate AR (if AR is not specified in the settings?)
-    return _videoSettings->aspectRatio()->rawValue().toDouble();
-}
-
-double VideoManager::thermalAspectRatio() const
-{
-    for (VideoReceiver *receiver : _videoReceivers) {
-        QGCVideoStreamInfo *pInfo = receiver->videoStreamInfo();
-        if (receiver->isThermal() && pInfo && pInfo->isThermal()) {
-            return pInfo->aspectRatio();
-        }
+    // What goes wrong from here on, the source reports.
+    if (!taken) {
+        qCWarning(VideoManagerLog) << "No video on display to take a screenshot from";
+        QGC::showAppMessage(tr("Unable to take a photo: no video is on display."));
     }
-
-    return 1.0;
 }
 
-double VideoManager::hfov() const
+QQmlListProperty<VideoStreamController> VideoManager::sources()
 {
-    for (VideoReceiver *receiver : _videoReceivers) {
-        QGCVideoStreamInfo *pInfo = receiver->videoStreamInfo();
-        if (!receiver->isThermal() && pInfo && !pInfo->isThermal()) {
-            return pInfo->hfov();
-        }
-    }
-
-    return 1.0;
+    using Sources = QQmlListProperty<VideoStreamController>;
+    // Read-only: QML can't add or remove a source.
+    return Sources(
+        this, nullptr, [](Sources* sources) { return static_cast<VideoManager*>(sources->object)->_sources.size(); },
+        [](Sources* sources, qsizetype index) {
+            return static_cast<VideoManager*>(sources->object)->_sources.at(index);
+        });
 }
 
-double VideoManager::thermalHfov() const
+bool VideoManager::decoding() const
 {
-    for (VideoReceiver *receiver : _videoReceivers) {
-        QGCVideoStreamInfo *pInfo = receiver->videoStreamInfo();
-        if (receiver->isThermal() && pInfo && pInfo->isThermal()) {
-            return pInfo->hfov();
-        }
-    }
-
-    return _videoSettings->aspectRatio()->rawValue().toDouble();
+    return _primaryStream->decoding();
 }
 
-bool VideoManager::hasThermal() const
+QString VideoManager::telemetryOverlayText() const
 {
-    for (VideoReceiver *receiver : _videoReceivers) {
-        QGCVideoStreamInfo *pInfo = receiver->videoStreamInfo();
-        if (receiver->isThermal() && pInfo && pInfo->isThermal()) {
-            return true;
-        }
-    }
-
-    return false;
+    return _telemetryOverlay->text();
 }
 
-bool VideoManager::hasVideo() const
+bool VideoManager::recording() const
 {
-    return (_videoSettings->streamEnabled()->rawValue().toBool() && _videoSettings->streamConfigured());
+    return _recordingService->recording();
 }
 
-bool VideoManager::isUvc() const
+void VideoManager::setFullScreen(bool on)
 {
-    return (!_uvcVideoSourceID.isEmpty() && uvcEnabled() && hasVideo());
-}
-
-bool VideoManager::gstreamerEnabled()
-{
-#ifdef QGC_GST_STREAMING
-    return true;
-#else
-    return false;
-#endif
-}
-
-bool VideoManager::uvcEnabled()
-{
-    return UVCReceiver::enabled();
-}
-
-bool VideoManager::qtmultimediaEnabled()
-{
-    return QtMultimediaReceiver::enabled();
-}
-
-void VideoManager::setfullScreen(bool on)
-{
-    if (on) {
-        if (!_activeVehicle || _activeVehicle->vehicleLinkManager()->communicationLost()) {
-            on = false;
-        }
+    if (on && (!_hasVideo || !_vehicleStreams->connected())) {
+        on = false;
     }
 
     if (on != _fullScreen) {
@@ -335,497 +490,334 @@ void VideoManager::setfullScreen(bool on)
     }
 }
 
-bool VideoManager::isStreamSource() const
+int VideoManager::idleSourceGraceMs() const
 {
-    static const QStringList videoSourceList = {
-        VideoSettings::videoSourceUDPH264,
-        VideoSettings::videoSourceUDPH265,
-        VideoSettings::videoSourceRTSP,
-        VideoSettings::videoSourceTCP,
-        VideoSettings::videoSourceMPEGTS,
-        VideoSettings::videoSource3DRSolo,
-        VideoSettings::videoSourceParrotDiscovery,
-        VideoSettings::videoSourceYuneecMantisG,
-        VideoSettings::videoSourceHerelinkAirUnit,
-        VideoSettings::videoSourceHerelinkHotspot,
-    };
+    return static_cast<int>(std::chrono::milliseconds(VideoStreamController::kIdleGrace).count());
+}
+
+void VideoManager::setTileRoom(int room)
+{
+    if (room == _tileRoom) {
+        return;
+    }
+    _tileRoom = room;
+    emit tileRoomChanged();
+    (void) QMetaObject::invokeMethod(this, &VideoManager::_updateState, Qt::QueuedConnection);
+}
+
+void VideoManager::selectSource(VideoStreamController* source)
+{
+    if (!source || !source->tile()) {
+        return;
+    }
+    qCDebug(VideoManagerLog) << "select" << source->name();
+
+    // A stream takes the main picture back from the camera. The sources follow the setting as it changes.
+    _videoSettings->uvcTileCameraAsMainPicture()->setRawValue(source == _cameraSource);
+    if (source == _cameraSource) {
+        return;
+    }
+
+    const auto stream =
+        std::find_if(_otherStreams.cbegin(), _otherStreams.cend(), [source](const AdvertisedStream& other) {
+            return other.streamInfo && (other.streamInfo == source->streamInfo());
+        });
+    if ((source != _primaryStream) && (stream != _otherStreams.cend())) {
+        _vehicleStreams->select(*stream);
+    }
+    _updateState();
+}
+
+void VideoManager::_updateState()
+{
+    if (_updatingState) {
+        _updateStatePending = true;
+        return;
+    }
+    const QScopedValueRollback<bool> updating(_updatingState, true);
+    do {
+        _updateStatePending = false;
+        _updateStateNow();
+    } while (_updateStatePending);
+}
+
+void VideoManager::_updateStateNow()
+{
+    if (_cleanedUp) {
+        return;
+    }
+    if (!_vehicleDisarmed || !_videoSettings->disableWhenDisarmed()->rawValue().toBool()) {
+        // Nothing for a restart to undo: the video is off again the next time the vehicle is disarmed with the
+        // setting on.
+        _restartedWhileDisarmed = false;
+    }
+    const bool disabledWhileDisarmed = _disabledWhileDisarmed();
+
     const QString videoSource = _videoSettings->videoSource()->rawValue().toString();
-    return (videoSourceList.contains(videoSource) || autoStreamConfigured());
-}
+    const bool streamWanted = !disabledWhileDisarmed;
+    // The reason that takes the most to lift comes first: arming doesn't bring back video that was stopped.
+    const NoVideoReason noVideoReason = _videoStopped           ? NoVideoReason::Stopped
+                                        : disabledWhileDisarmed ? NoVideoReason::DisabledWhileDisarmed
+                                                                : NoVideoReason::Waiting;
+    const bool autoStreamConfigured = VideoStreamResolver::isAutoStream(_primaryStream->streamInfo());
+    const bool isStreamSource = VideoStreamResolver::isNetworkSource(videoSource) || autoStreamConfigured;
+    const int tilesAllowed =
+        static_cast<int>(std::min(_videoSettings->maxVideoTiles()->rawValue().toUInt(), kMaxVideoTiles));
+    // No room is known of until a row of tiles that is shown tells its own: nothing plays for a tile nobody sees.
+    const int maxTiles = std::min(tilesAllowed, std::max(_tileRoom, 0));
+    const bool cameraAsMainPicture = _videoSettings->uvcTileCameraAsMainPicture()->rawValue().toBool();
+    // A stream to play takes the place of the camera the video source names: the camera source then plays the camera
+    // to show in a tile.
+    const QString cameraName =
+        !isStreamSource ? videoSource
+                        : ((tilesAllowed > 0) ? _videoSettings->uvcTileCamera()->rawValue().toString() : QString());
+    const bool cameraWanted = streamWanted && !cameraName.isEmpty();
+    const bool hasUvcCamera = cameraWanted && _cameraAttached(cameraName);
+    // The tile's camera plays while there is room for its tile. Made the main picture, it needs none to stay it.
+    const bool cameraPlays = hasUvcCamera && (!isStreamSource || (maxTiles > 0) || cameraAsMainPicture);
+    const QString camera = cameraPlays ? cameraName : QString();
+    // A camera selected in its tile is the main picture whenever it plays beside the stream: the setting outlasts a
+    // camera that is unplugged, and a restart.
+    const bool cameraOnMain = isStreamSource && !camera.isEmpty() && cameraAsMainPicture;
+    const bool cameraTile = isStreamSource && !camera.isEmpty() && !cameraOnMain;
+    const QString uvcVideoSourceID = cameraTile ? QString() : camera;
+    const bool hasVideo = streamWanted && (_primaryStream->configured() || !uvcVideoSourceID.isEmpty());
+    const QGCVideoStreamInfo* const thermalStreamInfo = _thermalStream->streamInfo();
+    // The thermal stream goes with the primary stream's picture.
+    const bool hasThermal = thermalStreamInfo && thermalStreamInfo->isThermal() && !cameraOnMain;
 
-void VideoManager::_videoSourceChanged()
-{
-    bool changed = false;
-    if (_activeVehicle) {
-        QGCCameraManager* camMgr = _activeVehicle->cameraManager();
-        for (VideoReceiver *receiver : std::as_const(_videoReceivers)) {
-            QGCVideoStreamInfo* info = nullptr;
-            if (receiver->isThermal()) {
-                info = camMgr ? camMgr->thermalStreamInstance() : nullptr;
-            } else {
-                info = camMgr ? camMgr->currentStreamInstance() : nullptr;
-            }
-            // Assign stream info
-            receiver->setVideoStreamInfo(info);
-            changed |= _updateSettings(receiver);
-        }
-    } else {
-        for (VideoReceiver *receiver : std::as_const(_videoReceivers)) {
-            receiver->setVideoStreamInfo(nullptr);
-            changed |= _updateSettings(receiver);
-        }
+    _cameraSource->setCamera(camera);
+    _cameraSource->setDisplayName(camera);
+    _cameraSource->setTile(cameraTile);
+    _primaryStream->setTile(cameraOnMain);
+    if (!autoStreamConfigured) {
+        _primaryStream->setDisplayName(_videoSettings->videoSource()->enumStringValue());
     }
+    // Without video there is no view to show tiles in. The camera, or the stream it took the main picture from, has
+    // one of them.
+    _updateTileStreams(hasVideo ? (maxTiles - ((cameraTile || cameraOnMain) ? 1 : 0)) : 0);
 
-    if (changed) {
-        emit hasVideoChanged();
-        emit isStreamSourceChanged();
-        emit isAutoStreamChanged();
-
-        if (hasVideo()) {
-            _restartAllVideos();
-        } else {
-            stopVideo();
-        }
-
-        qCDebug(VideoManagerLog) << "New Video Source:" << _videoSettings->videoSource()->rawValue().toString();
+    for (VideoStreamController* source : std::as_const(_sources)) {
+        source->setEnabled(streamWanted && !_videoStopped && ((source != _thermalStream) || !cameraOnMain));
     }
-}
+    // Once the sources are enabled or not, which tells whether the one that plays a thermal stream wants it.
+    _nameExtraStreams();
+    // After the extra streams: they leave the display first.
+    _vehicleStreams->setPlaying(streamWanted && !_videoStopped);
 
-bool VideoManager::_updateUVC(VideoReceiver *receiver)
-{
-    bool result = false;
+    // Every member changes before the first signal: a slot or a QML binding that runs on one of them finds the others
+    // as they are to be, not as they were.
+    const bool wasAutoStreamConfigured = std::exchange(_autoStreamConfigured, autoStreamConfigured);
+    const bool wasStreamSource = std::exchange(_isStreamSource, isStreamSource);
+    const QString formerUvcVideoSourceID = std::exchange(_uvcVideoSourceID, uvcVideoSourceID);
+    const bool hadVideo = std::exchange(_hasVideo, hasVideo);
+    const bool hadThermal = std::exchange(_hasThermal, hasThermal);
+    const bool hadUvcCamera = std::exchange(_hasUvcCamera, hasUvcCamera);
+    const NoVideoReason formerNoVideoReason = std::exchange(_noVideoReason, noVideoReason);
 
-    const QString oldUvcVideoSrcID = _uvcVideoSourceID;
-
-    if (!uvcEnabled() || !hasVideo() || isStreamSource()) {
-        _uvcVideoSourceID = QString();
-    } else {
-        _uvcVideoSourceID = UVCReceiver::getSourceId();
-    }
-
-    if (oldUvcVideoSrcID != _uvcVideoSourceID) {
-        qCDebug(VideoManagerLog) << "UVC changed from [" << oldUvcVideoSrcID << "] to [" << _uvcVideoSourceID << "]";
-        if (!_uvcVideoSourceID.isEmpty()) {
-            UVCReceiver::checkPermission();
-        }
-        result = true;
-        emit uvcVideoSourceIDChanged();
-        emit isUvcChanged();
-    }
-
-    return result;
-}
-
-bool VideoManager::autoStreamConfigured() const
-{
-    for (VideoReceiver *receiver : _videoReceivers) {
-        QGCVideoStreamInfo *pInfo = receiver->videoStreamInfo();
-        if (!receiver->isThermal() && pInfo && !pInfo->isThermal()) {
-            return !pInfo->uri().isEmpty();
-        }
-    }
-
-    return false;
-}
-
-bool VideoManager::_updateAutoStream(VideoReceiver *receiver)
-{
-    const QGCVideoStreamInfo *pInfo = receiver->videoStreamInfo();
-    if (!pInfo) {
-        return false;
-    }
-
-    qCDebug(VideoManagerLog) << QString("Configure stream (%1):").arg(receiver->name()) << pInfo->uri();
-
-    QString source, url;
-    switch (pInfo->type()) {
-    case VIDEO_STREAM_TYPE_RTSP:
-        source = VideoSettings::videoSourceRTSP;
-        url = pInfo->uri();
-        if (source == VideoSettings::videoSourceRTSP) {
-            _videoSettings->rtspUrl()->setRawValue(url);
-        }
-        break;
-    case VIDEO_STREAM_TYPE_TCP_MPEG:
-        source = VideoSettings::videoSourceTCP;
-        url = pInfo->uri();
-        break;
-    case VIDEO_STREAM_TYPE_RTPUDP:
-        if (pInfo->encoding() == VIDEO_STREAM_ENCODING_H265) {
-            source = VideoSettings::videoSourceUDPH265;
-            url = pInfo->uri().contains("udp265://") ? pInfo->uri() : QStringLiteral("udp265://0.0.0.0:%1").arg(pInfo->uri());
-        } else {
-            source = VideoSettings::videoSourceUDPH264;
-            url = pInfo->uri().contains("udp://") ? pInfo->uri() : QStringLiteral("udp://0.0.0.0:%1").arg(pInfo->uri());
-        }
-        break;
-    case VIDEO_STREAM_TYPE_MPEG_TS:
-        source = VideoSettings::videoSourceMPEGTS;
-        url = pInfo->uri().contains("mpegts://") ? pInfo->uri() : QStringLiteral("mpegts://0.0.0.0:%1").arg(pInfo->uri());
-        break;
-    default:
-        qCWarning(VideoManagerLog) << "Unknown VIDEO_STREAM_TYPE";
-        source = VideoSettings::videoSourceNoVideo;
-        url = pInfo->uri();
-        break;
-    }
-
-    const bool settingsChanged = _updateVideoUri(receiver, url);
-    if (settingsChanged) {
-        if (!receiver->isThermal()) {
-            _videoSettings->videoSource()->setRawValue(source);
-        }
-
+    if (autoStreamConfigured != wasAutoStreamConfigured) {
         emit autoStreamConfiguredChanged();
     }
-
-    return settingsChanged;
+    if (isStreamSource != wasStreamSource) {
+        emit isStreamSourceChanged();
+    }
+    if (uvcVideoSourceID != formerUvcVideoSourceID) {
+        qCDebug(VideoManagerLog) << "UVC changed from [" << formerUvcVideoSourceID << "] to [" << uvcVideoSourceID
+                                 << "]";
+        emit isUvcChanged();
+        const bool wasUvc = !formerUvcVideoSourceID.isEmpty();
+        if (isUvc() != wasUvc) {
+            emit mainSourceChanged();
+        }
+    }
+    if (hasVideo != hadVideo) {
+        emit hasVideoChanged();
+        if (!hasVideo) {
+            // The Fly View swaps the video out of its PiP when hasVideo drops; nothing in QML could leave full screen.
+            setFullScreen(false);
+        }
+    }
+    if (hasThermal != hadThermal) {
+        emit hasThermalChanged();
+    }
+    if (hasUvcCamera != hadUvcCamera) {
+        emit hasUvcCameraChanged();
+    }
+    if (noVideoReason != formerNoVideoReason) {
+        emit noVideoReasonChanged();
+    }
 }
 
-bool VideoManager::_updateVideoUri(VideoReceiver *receiver, const QString &uri)
+VideoStreamController* VideoManager::_tileStream(const QGCVideoStreamInfo* streamInfo) const
 {
-    if (!receiver) {
-        qCDebug(VideoManagerLog) << "VideoReceiver is NULL";
-        return false;
-    }
-
-    if ((uri == receiver->uri()) && !receiver->uri().isNull()) {
-        return false;
-    }
-
-    qCDebug(VideoManagerLog) << "New Video URI" << uri;
-
-    receiver->setUri(uri);
-
-    return true;
+    const auto tile =
+        std::find_if(_tileStreams.cbegin(), _tileStreams.cend(),
+                     [streamInfo](const VideoStreamController* source) { return source->streamInfo() == streamInfo; });
+    return (streamInfo && (tile != _tileStreams.cend())) ? *tile : nullptr;
 }
 
-bool VideoManager::_updateSettings(VideoReceiver *receiver)
+void VideoManager::_updateTileStreams(int count)
 {
-    if (!receiver) {
-        qCDebug(VideoManagerLog) << "VideoReceiver is NULL";
-        return false;
+    const VideoStreamResolver::Settings settings = VideoStreamResolver::snapshot(_videoSettings);
+    QStringList shownAddresses;
+    for (const VideoStreamController* source : {_primaryStream, _thermalStream}) {
+        if (const auto config = VideoStreamResolver::resolve(settings, source->streamInfo(), source->role())) {
+            shownAddresses.append(streamAddress(config->uri));
+        }
     }
 
-    bool settingsChanged = false;
+    QList<VideoStreamController*> tiles;
+    for (const AdvertisedStream& stream : std::as_const(_otherStreams)) {
+        if (tiles.size() >= count) {
+            break;
+        }
+        const auto config =
+            VideoStreamResolver::resolve(settings, stream.streamInfo, VideoStreamController::Role::Tile);
+        if (!config || shownAddresses.contains(streamAddress(config->uri))) {
+            continue;
+        }
+        shownAddresses.append(streamAddress(config->uri));
 
-    const bool lowLatency = _videoSettings->lowLatencyMode()->rawValue().toBool();
-    if (lowLatency != receiver->lowLatency()) {
-        receiver->setLowLatency(lowLatency);
-        settingsChanged = true;
+        VideoStreamController* tile = _tileStream(stream.streamInfo);
+        if (!tile) {
+            tile = new VideoStreamController(VideoStreamController::Role::Tile, _videoSettings, this);
+            tile->setName(QStringLiteral("videoTile%1").arg(++_tileStreamSerial));
+            tile->setStreamInfo(stream.streamInfo);
+            tile->setDisplaySuspended(_displaySuspended);
+            _connectSource(tile);
+            _recordingService->addSource(tile);
+        }
+        tile->setDisplayName(stream.name);
+        tile->setTile(true);
+        tiles.append(tile);
     }
 
-    if (receiver->isThermal()) {
-        return settingsChanged;
+    QList<VideoStreamController*> removed;
+    for (VideoStreamController* const tile : std::as_const(_tileStreams)) {
+        if (!tiles.contains(tile)) {
+            removed.append(tile);
+        }
     }
+    _tileStreams = tiles;
 
-    settingsChanged |= _updateUVC(receiver);
-    settingsChanged |= _updateAutoStream(receiver);
+    const QList<VideoStreamController*> sources =
+        QList<VideoStreamController*>{_primaryStream, _thermalStream, _cameraSource} + _tileStreams;
+    if (sources != _sources) {
+        _sources = sources;
+        // Before the sources that left are deleted: none of them is the measured one from here on.
+        _updateSourceSummary();
+        emit sourcesChanged();
+    }
+    // Once QML has let go of them.
+    for (VideoStreamController* const tile : std::as_const(removed)) {
+        qCDebug(VideoManagerLog) << "tile removed" << tile->name();
+        tile->shutDown();
+        tile->deleteLater();
+    }
+    // The streams have their receivers: so do the new ones.
+    if (_thermalStream->receiver()) {
+        _createVideoReceivers();
+    }
+}
 
-    const QString source = _videoSettings->videoSource()->rawValue().toString();
-    if (source == VideoSettings::videoSourceUDPH264) {
-        settingsChanged |= _updateVideoUri(receiver, QStringLiteral("udp://%1").arg(_videoSettings->udpUrl()->rawValue().toString()));
-    } else if (source == VideoSettings::videoSourceUDPH265) {
-        settingsChanged |= _updateVideoUri(receiver, QStringLiteral("udp265://%1").arg(_videoSettings->udpUrl()->rawValue().toString()));
-    } else if (source == VideoSettings::videoSourceMPEGTS) {
-        settingsChanged |= _updateVideoUri(receiver, QStringLiteral("mpegts://%1").arg(_videoSettings->udpUrl()->rawValue().toString()));
-    } else if (source == VideoSettings::videoSourceRTSP) {
-        settingsChanged |= _updateVideoUri(receiver, _videoSettings->rtspUrl()->rawValue().toString());
-    } else if (source == VideoSettings::videoSourceTCP) {
-        settingsChanged |= _updateVideoUri(receiver, QStringLiteral("tcp://%1").arg(_videoSettings->tcpUrl()->rawValue().toString()));
-    } else if (source == VideoSettings::videoSource3DRSolo) {
-        settingsChanged |= _updateVideoUri(receiver, QStringLiteral("udp://0.0.0.0:5600"));
-    } else if (source == VideoSettings::videoSourceParrotDiscovery) {
-        settingsChanged |= _updateVideoUri(receiver, QStringLiteral("udp://0.0.0.0:8888"));
-    } else if (source == VideoSettings::videoSourceYuneecMantisG) {
-        settingsChanged |= _updateVideoUri(receiver, QStringLiteral("rtsp://192.168.42.1:554/live"));
-    } else if (source == VideoSettings::videoSourceHerelinkAirUnit) {
-        settingsChanged |= _updateVideoUri(receiver, QStringLiteral("rtsp://192.168.0.10:8554/H264Video"));
-    } else if (source == VideoSettings::videoSourceHerelinkHotspot) {
-        settingsChanged |= _updateVideoUri(receiver, QStringLiteral("rtsp://192.168.43.1:8554/fpv_stream"));
-    } else if ((source == VideoSettings::videoDisabled) || (source == VideoSettings::videoSourceNoVideo)) {
-        settingsChanged |= _updateVideoUri(receiver, QString());
-    } else {
-        settingsChanged |= _updateVideoUri(receiver, QString());
+void VideoManager::_nameExtraStreams()
+{
+    QList<AdvertisedStream> inTiles;
+    for (const AdvertisedStream& stream : std::as_const(_otherStreams)) {
+        if (!_videoStopped && _tileStream(stream.streamInfo)) {
+            inTiles.append(stream);
+        }
+    }
+    QList<const QGCVideoStreamInfo*> mainStreams;
+    for (const VideoStreamController* source : {_primaryStream, _thermalStream}) {
+        if (source->streamInfo() && source->wantsStream()) {
+            mainStreams.append(source->streamInfo());
+        }
+    }
+    _vehicleStreams->setExtraStreams(inTiles, mainStreams);
+}
+
+bool VideoManager::_disabledWhileDisarmed() const
+{
+    return _vehicleDisarmed && !_restartedWhileDisarmed && _videoSettings->disableWhenDisarmed()->rawValue().toBool();
+}
+
+void VideoManager::_onVehicleChanged()
+{
+    _vehicleDisarmed = _vehicleStreams->disarmed();
+    _restartedWhileDisarmed = false;
+    if (!_vehicleStreams->hasVehicle()) {
+        setFullScreen(false);
+        return;
+    }
+    // With the video off, _updateState() has the camera stop transmitting instead.
+    if (!_videoStopped && !_disabledWhileDisarmed()) {
+        _vehicleStreams->resumeCurrentStream();
+    }
+    _reconnectStreams();
+}
+
+void VideoManager::_setAdvertisedStreams(const AdvertisedStream& current, QGCVideoStreamInfo* thermal,
+                                         const QList<AdvertisedStream>& others)
+{
+    if (_cleanedUp) {
+        return;
+    }
+    _otherStreams = others;
+
+    if (VideoStreamController* const playing = _tileStream(current.streamInfo)) {
+        // The stream to display plays in a tile: its source becomes the primary stream as it is, and the former
+        // primary stream, which plays on, gets a tile if its stream is still one to show.
+        VideoStreamController* const former = _primaryStream;
+        _tileStreams.replace(_tileStreams.indexOf(playing), former);
+        _primaryStream = playing;
+        playing->setTile(former->tile());
+        former->setRole(VideoStreamController::Role::Tile);
+        playing->setRole(VideoStreamController::Role::Primary);
+        emit primaryStreamChanged();
         if (!isUvc()) {
-            qCCritical(VideoManagerLog) << "Video source URI \"" << source << "\" is not supported. Please add support!";
+            emit mainSourceChanged();
         }
-    }
-
-    return settingsChanged;
-}
-
-void VideoManager::_setActiveVehicle(Vehicle *vehicle)
-{
-    qCDebug(VideoManagerLog) << Q_FUNC_INFO << "new vehicle" << vehicle << "old active vehicle" << _activeVehicle;
-
-    if (_activeVehicle) {
-        (void) disconnect(_activeVehicle->vehicleLinkManager(), &VehicleLinkManager::communicationLostChanged, this, &VideoManager::_communicationLostChanged);
-        auto cameraManager = _activeVehicle->cameraManager();
-        if (cameraManager) {
-            MavlinkCameraControl *pCamera = cameraManager->currentCameraInstance();
-            if (pCamera) {
-                pCamera->stopStream();
-            }
-            (void) disconnect(cameraManager, &QGCCameraManager::streamChanged, this, &VideoManager::_videoSourceChanged);
-        }
-
-        for (VideoReceiver *receiver : std::as_const(_videoReceivers)) {
-            // disconnect(receiver->videoStreamInfo(), &QGCVideoStreamInfo::infoChanged, ))
-            receiver->setVideoStreamInfo(nullptr);
-        }
-    }
-
-    _activeVehicle = vehicle;
-    if (_activeVehicle) {
-        (void) connect(_activeVehicle->vehicleLinkManager(), &VehicleLinkManager::communicationLostChanged, this, &VideoManager::_communicationLostChanged);
-        if (_activeVehicle->cameraManager()) {
-            (void) connect(_activeVehicle->cameraManager(), &QGCCameraManager::streamChanged, this, &VideoManager::_videoSourceChanged);
-            MavlinkCameraControl *pCamera = _activeVehicle->cameraManager()->currentCameraInstance();
-            if (pCamera) {
-                pCamera->resumeStream();
-            }
-        }
-
-        for (VideoReceiver *receiver : std::as_const(_videoReceivers)) {
-            if (_activeVehicle->cameraManager()) {
-                if (receiver->isThermal()) {
-                    receiver->setVideoStreamInfo(_activeVehicle->cameraManager()->thermalStreamInstance());
-                } else {
-                    receiver->setVideoStreamInfo(_activeVehicle->cameraManager()->currentStreamInstance());
-                }
-            } else {
-                receiver->setVideoStreamInfo(nullptr);
-            }
-            // connect(receiver->videoStreamInfo(), &QGCVideoStreamInfo::infoChanged, ))
-        }
+        emit decodingChanged();
     } else {
-        setfullScreen(false);
+        _primaryStream->setStreamInfo(current.streamInfo);
     }
+    if (current.streamInfo) {
+        _primaryStream->setDisplayName(current.name);
+    }
+    _thermalStream->setStreamInfo(thermal);
+    _updateState();
 }
 
-void VideoManager::_communicationLostChanged(bool connectionLost)
+void VideoManager::_onArmedChanged(bool armed)
 {
-    if (connectionLost) {
-        setfullScreen(false);
-    }
+    qCDebug(VideoManagerLog) << "vehicle armed:" << armed;
+    _vehicleDisarmed = !armed;
+    _restartedWhileDisarmed = false;
+    _updateState();
 }
 
-void VideoManager::_restartAllVideos()
+void VideoManager::_communicationLostChanged(bool communicationLost)
 {
-    for (VideoReceiver *videoReceiver : std::as_const(_videoReceivers)) {
-        _restartVideo(videoReceiver);
-    }
-}
-
-void VideoManager::_restartVideo(VideoReceiver *receiver)
-{
-    if (!receiver) {
-        qCDebug(VideoManagerLog) << "VideoReceiver is NULL";
-        return;
-    }
-
-    qCDebug(VideoManagerLog) << "Restart video receiver" << receiver->name();
-
-    if (receiver->started()) {
-        _stopReceiver(receiver);
-        // onStopComplete Signal Will Restart It
+    if (communicationLost) {
+        setFullScreen(false);
     } else {
-        _startReceiver(receiver);
+        _reconnectStreams();
     }
 }
 
-void VideoManager::_stopReceiver(VideoReceiver *receiver)
+void VideoManager::_followNetwork(QGCNetworkAvailabilityMonitor* network)
 {
-    if (!receiver) {
-        qCDebug(VideoManagerLog) << "VideoReceiver is NULL";
-        return;
-    }
-
-    if (receiver->started()) {
-        receiver->stop();
-    }
+    (void) connect(network, &QGCNetworkAvailabilityMonitor::availableChanged, this, [this](bool available) {
+        if (available) {
+            _reconnectStreams();
+        }
+    });
 }
 
-void VideoManager::stopVideo()
+void VideoManager::_reconnectStreams()
 {
-    for (VideoReceiver *receiver : std::as_const(_videoReceivers)) {
-        _stopReceiver(receiver);
+    for (VideoStreamController* source : std::as_const(_sources)) {
+        source->reconnectNow();
     }
-}
-
-void VideoManager::_startReceiver(VideoReceiver *receiver)
-{
-    if (!receiver) {
-        qCDebug(VideoManagerLog) << "VideoReceiver is NULL";
-        return;
-    }
-
-    if (receiver->started()) {
-        qCDebug(VideoManagerLog) << "VideoReceiver is already started" << receiver->name();
-        return;
-    }
-
-    if (receiver->uri().isEmpty()) {
-        qCDebug(VideoManagerLog) << "VideoUri is NULL" << receiver->name();
-        return;
-    }
-
-    const QString source = _videoSettings->videoSource()->rawValue().toString();
-    /* The gstreamer rtsp source will switch to tcp if udp is not available after 5 seconds.
-       So we should allow for some negotiation time for rtsp */
-
-    const uint32_t timeout = ((source == VideoSettings::videoSourceRTSP) ? _videoSettings->rtspTimeout()->rawValue().toUInt() : 3);
-
-    receiver->start(timeout);
-}
-
-void VideoManager::_initVideoReceiver(VideoReceiver *receiver, QQuickWindow *window)
-{
-    if (_videoReceivers.contains(receiver)) {
-        qCWarning(VideoManagerLog) << "Receiver already initialized";
-    }
-
-    QQuickItem *widget = window->findChild<QQuickItem*>(receiver->name());
-    if (!widget) {
-        qCCritical(VideoManagerLog) << "stream widget not found" << receiver->name();
-    }
-    receiver->setWidget(widget);
-
-    void *sink = QGCCorePlugin::instance()->createVideoSink(receiver->widget(), receiver);
-    if (!sink) {
-        qCCritical(VideoManagerLog) << "createVideoSink() failed" << receiver->name();
-    }
-    receiver->setSink(sink);
-
-    (void) connect(receiver, &VideoReceiver::onStartComplete, this, [this, receiver](VideoReceiver::STATUS status) {
-        if (!receiver) {
-            return;
-        }
-
-        qCDebug(VideoManagerLog) << "Video" << receiver->name() << "Start complete, status:" << status;
-        switch (status) {
-        case VideoReceiver::STATUS_OK:
-            receiver->setStarted(true);
-            if (receiver->sink()) {
-                receiver->startDecoding(receiver->sink());
-            }
-            break;
-        case VideoReceiver::STATUS_INVALID_URL:
-        case VideoReceiver::STATUS_INVALID_STATE:
-            break;
-        default:
-            _restartVideo(receiver);
-            break;
-        }
-    });
-
-    (void) connect(receiver, &VideoReceiver::onStopComplete, this, [this, receiver](VideoReceiver::STATUS status) {
-        qCDebug(VideoManagerLog) << "Stop complete" << receiver->name() << receiver->uri()  << ", status:" << status;
-        receiver->setStarted(false);
-        if (status == VideoReceiver::STATUS_INVALID_URL) {
-            qCDebug(VideoManagerLog) << "Invalid video URL. Not restarting";
-        } else {
-            QTimer::singleShot(1000, receiver, [this, receiver]() {
-                qCDebug(VideoManagerLog) << "Restarting video receiver" << receiver->name() << receiver->uri();
-                _startReceiver(receiver);
-            });
-        }
-    });
-
-    (void) connect(receiver, &VideoReceiver::streamingChanged, this, [this, receiver](bool active) {
-        qCDebug(VideoManagerLog) << "Video" << receiver->name() << "streaming changed, active:" << (active ? "yes" : "no");
-        if (!receiver->isThermal()) {
-            _streaming = active;
-            emit streamingChanged();
-        }
-    });
-
-    (void) connect(receiver, &VideoReceiver::decodingChanged, this, [this, receiver](bool active) {
-        qCDebug(VideoManagerLog) << "Video" << receiver->name() << "decoding changed, active:" << (active ? "yes" : "no");
-        if (!receiver->isThermal()) {
-            _decoding = active;
-            emit decodingChanged();
-        }
-    });
-
-    (void) connect(receiver, &VideoReceiver::recordingChanged, this, [this, receiver](bool active) {
-        qCDebug(VideoManagerLog) << "Video" << receiver->name() << "recording changed, active:" << (active ? "yes" : "no");
-        if (!receiver->isThermal()) {
-            _recording = active;
-            if (!active) {
-                _subtitleWriter->stopCapturingTelemetry();
-            }
-            emit recordingChanged(_recording);
-        }
-    });
-
-    (void) connect(receiver, &VideoReceiver::recordingStarted, this, [this, receiver](const QString &filename) {
-        qCDebug(VideoManagerLog) << "Video" << receiver->name() << "recording started";
-        if (!receiver->isThermal()) {
-            _subtitleWriter->startCapturingTelemetry(filename, videoSize());
-        }
-    });
-
-    (void) connect(receiver, &VideoReceiver::videoSizeChanged, this, [this, receiver](QSize size) {
-        qCDebug(VideoManagerLog) << "Video" << receiver->name() << "resized. New resolution:" << size.width() << "x" << size.height();
-        if (!receiver->isThermal()) {
-            _videoSize = size;
-            emit videoSizeChanged();
-        }
-    });
-
-    (void) connect(receiver, &VideoReceiver::onTakeScreenshotComplete, this, [receiver](VideoReceiver::STATUS status) {
-        if (status == VideoReceiver::STATUS_OK) {
-            qCDebug(VideoManagerLog) << "Video" << receiver->name() << "screenshot taken";
-        } else {
-            qCWarning(VideoManagerLog) << "Video" << receiver->name() << "screenshot failed";
-        }
-    });
-
-    (void) connect(receiver, &VideoReceiver::videoStreamInfoChanged, this, [this, receiver]() {
-        const QGCVideoStreamInfo *videoStreamInfo = receiver->videoStreamInfo();
-        qCDebug(VideoManagerLog) << "Video" << receiver->name() << "stream info:" << (videoStreamInfo ? "received" : "lost");
-
-        (void) _updateAutoStream(receiver);
-    });
-
-    (void) _updateSettings(receiver);
-
-    _videoReceivers.append(receiver);
-
-    if (hasVideo()) {
-        _startReceiver(receiver);
-    }
-}
-
-void VideoManager::startVideo()
-{
-    qCDebug(VideoManagerLog) << "startVideo";
-
-    if (!hasVideo()) {
-        qCDebug(VideoManagerLog) << "Stream not enabled/configured";
-        return;
-    }
-
-    _restartAllVideos();
-}
-
-/*===========================================================================*/
-
-FinishVideoInitialization::FinishVideoInitialization()
-    : QRunnable()
-{
-    // qCDebug(VideoManagerLog) << this;
-}
-
-FinishVideoInitialization::~FinishVideoInitialization()
-{
-    // qCDebug(VideoManagerLog) << this;
-}
-
-void FinishVideoInitialization::run()
-{
-    qCDebug(VideoManagerLog) << "FinishVideoInitialization::run";
-    QMetaObject::invokeMethod(VideoManager::instance(), &VideoManager::_initAfterQmlIsReady, Qt::QueuedConnection);
 }

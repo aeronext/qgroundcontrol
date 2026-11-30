@@ -1,20 +1,12 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 #pragma once
 
-#include "UnitTest.h"
+#include "BaseClasses/VehicleTestManualConnect.h"
 
-class MAVLinkLogManagerTest : public UnitTest
+class MAVLinkLogManagerTest : public VehicleTestManualConnect
 {
     Q_OBJECT
 
 private slots:
+    void _testInitMAVLinkLogManager_data();
     void _testInitMAVLinkLogManager();
 };

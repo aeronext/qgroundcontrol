@@ -1,12 +1,3 @@
-/****************************************************************************
- *
- * (c) 2009-2022 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 import QtQuick
 import QtQuick.Layouts
 
@@ -14,21 +5,25 @@ import QGroundControl
 import QGroundControl.Controls
 import QGroundControl.FactControls
 
-RowLayout {
-    property string label:                   fact.shortDescription
+GridLayout {
+    property string label:                   fact ? fact.shortDescription : ""
     property alias  fact:                    _factTextField.fact
     property real   textFieldPreferredWidth: -1
     property alias  textFieldUnitsLabel:     _factTextField.unitsLabel
     property alias  textFieldShowUnits:      _factTextField.showUnits
     property alias  textFieldShowHelp:       _factTextField.showHelp
     property alias  textField:               _factTextField
+    property bool   vertical:                false  ///< true: label above the text field
 
-    spacing: ScreenTools.defaultFontPixelWidth * 2
+    columns:        vertical ? 1 : 2
+    columnSpacing:  ScreenTools.defaultFontPixelWidth * 2
+    rowSpacing:     0
 
     QGCLabel {
-        Layout.fillWidth:   true
-        text:               label
-        visible:            label !== ""
+        Layout.fillWidth:    !vertical
+        Layout.minimumWidth: implicitWidth
+        text:                label
+        visible:             label !== ""
     }
 
     FactTextField {

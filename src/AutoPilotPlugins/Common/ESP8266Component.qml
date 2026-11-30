@@ -1,13 +1,3 @@
-/****************************************************************************
- *
- * (c) 2009-2020 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
-
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Dialogs
@@ -113,7 +103,7 @@ Item {
                     font.bold:                          true
                 }
                 Rectangle {
-                    color:                              qgcPal.windowShade
+                    color:                              qgcPal.windowCard
                     width:                              statusLayout.width  + _margins * 4
                     height:                             settingsRow.height  + _margins * 2
                     Row {
@@ -121,7 +111,7 @@ Item {
                         spacing:                        _margins * 4
                         anchors.centerIn:               parent
                         QGCColoredImage {
-                            color:                      qgcPal.text
+                            color:                      qgcPal.textPrimary
                             width:                      ScreenTools.defaultFontPixelWidth * 12
                             height:                     width * 1.45
                             sourceSize.height:          width * 1.45
@@ -274,7 +264,7 @@ Item {
                     font.bold:                          true
                 }
                 Rectangle {
-                    color:                              qgcPal.windowShade
+                    color:                              qgcPal.windowCard
                     width:                              statusLayout.width  + _margins * 4
                     height:                             statusLayout.height + _margins * 2
                     GridLayout {

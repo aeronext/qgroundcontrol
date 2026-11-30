@@ -7,8 +7,8 @@ Welcome to the QGroundControl support guide. This document provides information 
 ## 1. Getting Started
 
 - **Documentation**: Comprehensive user and developer guides are available on the official website:
-  - User Guide: <https://docs.qgroundcontrol.com/>
-  - Developer Guide: <https://dev.qgroundcontrol.com/>
+  - User Guide: <https://docs.qgroundcontrol.com/master/en/qgc-user-guide/>
+  - Developer Guide: <https://docs.qgroundcontrol.com/master/en/qgc-dev-guide/>
 
 ---
 
@@ -49,10 +49,9 @@ For enterprise-grade support, consulting, and custom development, please contact
 
 We welcome contributions of all kinds:
 
-- **Source Repository**: <https://github.com/mavlink/qgroundcontrol>  
-- **Contribution Guide**: <https://dev.qgroundcontrol.com/en/contribute/contribute.html>  
-- **Coding Standards**: Follow Qt 6 and C++20 guidelines; see `.clang-format` and `.pre-commit-config.yaml`.
-- **Pull Requests**: Ensure all CI checks pass and include relevant test coverage.
+- **Source Repository**: <https://github.com/mavlink/qgroundcontrol>
+- **Contribution Guide**: See [CONTRIBUTING.md](CONTRIBUTING.md) for the full process, coding standards, and PR requirements
+- **Coding Standards**: See [CODING_STYLE.md](../CODING_STYLE.md) for naming, formatting, and architecture patterns
 
 ---
 

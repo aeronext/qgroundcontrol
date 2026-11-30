@@ -1,29 +1,18 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 #pragma once
 
-#include <QtCore/QLoggingCategory>
-#include <QtCore/QJsonArray>
-#include <QtCore/QJsonObject>
+#include <QtCore/QHash>
 #include <QtCore/QObject>
 #include <QtCore/QString>
 #include <QtCore/QVariant>
 #include <QtQmlIntegration/QtQmlIntegration>
 
-Q_DECLARE_LOGGING_CATEGORY(FactMetaDataLog)
-
 class SettingsManager;
 
-/// Holds the meta data associated with a Fact. This is kept in a separate object from the Fact itself
-/// since you may have multiple instances of the same Fact. But there is only ever one FactMetaData
-/// instance or each Fact.
+/// \brief Holds the meta data associated with a Fact.
+///
+/// This is kept in a separate object from the Fact itself since you may have multiple instances
+/// of the same Fact. But there is only ever one FactMetaData instance for each Fact.
+
 class FactMetaData : public QObject
 {
     Q_OBJECT
@@ -56,7 +45,7 @@ public:
     //  @return Error string for failed validation explanation to user. Empty string indicates no error.
     typedef QString (*CustomCookedValidator)(const QVariant &cookedValue);
 
-    typedef QMap<QString /* param Name */, FactMetaData*> NameToMetaDataMap_t;
+    typedef QHash<QString /* param Name */, FactMetaData*> NameToMetaDataMap_t;
 
     explicit FactMetaData(QObject *parent = nullptr);
     explicit FactMetaData(ValueType_t type, QObject *parent = nullptr);
@@ -126,6 +115,12 @@ public:
     static QStringList splitTranslatedList(const QString &translatedList);
 
     int decimalPlaces() const;
+
+    /// Maximum string length for valueTypeString facts. 0 means no limit.
+    int maxStringLength() const { return _maxStringLength; }
+    /// Negative values are invalid (they would silently disable length validation): warns and clamps to 0.
+    void setMaxStringLength(int maxStringLength);
+
     QVariant rawDefaultValue() const;
     QVariant cookedDefaultValue() const { return _rawTranslator(rawDefaultValue()); }
     bool defaultValueAvailable() const { return _defaultValueAvailable; }
@@ -147,6 +142,7 @@ public:
     QVariant cookedUserMin() const;
     QVariant cookedUserMax() const;
     QString name() const { return _name; }
+    QString label() const { return _label; }
     QString shortDescription() const { return _shortDescription; }
     ValueType_t type() const { return _type; }
     QString rawUnits() const { return _rawUnits; }
@@ -177,6 +173,14 @@ public:
 
     void setDecimalPlaces(int decimalPlaces) { _decimalPlaces = decimalPlaces; }
     void setRawDefaultValue(const QVariant &rawDefaultValue);
+
+    /// Use when the default value comes from authoritative firmware data
+    /// (e.g. ArduPilot FTP parameter file). Sets the default unconditionally
+    /// without range validation — firmware may legitimately use values outside
+    /// the metadata operating range (e.g. 0 as a "disabled" sentinel).
+    /// Do NOT use for user-supplied or QGC-settings defaults.
+    void setRawDefaultValueFirmwareForce(const QVariant &rawDefaultValue);
+
     void setBitmaskInfo(const QStringList &strings, const QVariantList &values);
     void setEnumInfo(const QStringList &strings, const QVariantList &values);
     void setCategory(const QString &category) { _category = category; }
@@ -187,6 +191,7 @@ public:
     void setRawUserMin(const QVariant &rawUserMin);
     void setRawUserMax(const QVariant &rawUserMax);
     void setName(const QString &name) { _name = name; }
+    void setLabel(const QString &label) { _label = label; }
     void setShortDescription(const QString &shortDescription) { _shortDescription = shortDescription; }
     void setRawUnits(const QString &rawUnits);
     void setVehicleRebootRequired(bool rebootRequired) { _vehicleRebootRequired = rebootRequired; }
@@ -197,7 +202,7 @@ public:
     void setWriteOnly(bool bValue) { _writeOnly = bValue; }
     void setVolatileValue(bool bValue);
 
-    void setTranslators(Translator rawTranslator, Translator cookedTranslator);
+    void setTranslators(Translator rawTranslator_, Translator cookedTranslator_);
 
     /// Set the translators to the standard built in versions
     void setBuiltInTranslator();
@@ -236,6 +241,13 @@ public:
     static constexpr const char *kDefaultCategory = QT_TRANSLATE_NOOP("FactMetaData", "Other");
     static constexpr const char *kDefaultGroup = QT_TRANSLATE_NOOP("FactMetaData", "Misc");
     static constexpr const char *qgcFileType = "FactMetaData";
+
+signals:
+    /// Translators and cooked units were updated to a new app units setting
+    void appSettingsUnitsChanged();
+
+private slots:
+    void _appSettingsUnitsChanged();
 
 private:
     QVariant _minForType() const { return minForType(_type); };
@@ -335,6 +347,7 @@ private:
 
     ValueType_t _type = valueTypeInt32; // must be first for correct constructor init
     int _decimalPlaces = kUnknownDecimalPlaces;
+    int _maxStringLength = 0;
     QVariant _rawDefaultValue = 0;
     bool _defaultValueAvailable = false;
     QStringList _bitmaskStrings;
@@ -349,11 +362,13 @@ private:
     QVariant _rawUserMin;   // Specifically left as unset by default to indicate no user min
     QVariant _rawUserMax;   // Specifically left as unset by default to indicate no user max
     QString _name;
+    QString _label;
     QString _shortDescription;
     QString _rawUnits;
     QString _cookedUnits;
     Translator _rawTranslator = _defaultTranslator;
     Translator _cookedTranslator = _defaultTranslator;
+    QMetaObject::Connection _appSettingsUnitsConnection;
     bool _vehicleRebootRequired = false;
     bool _qgcRebootRequired = false;
     double _rawIncrement = std::numeric_limits<double>::quiet_NaN();
@@ -392,16 +407,16 @@ private:
 
     static constexpr const char *_jsonMetaDataDefinesName = "QGC.MetaData.Defines";
     static constexpr const char *_jsonMetaDataFactsName = "QGC.MetaData.Facts";
-    static constexpr const char *_enumStringsJsonKey = "enumStrings";
-    static constexpr const char *_enumValuesJsonKey = "enumValues";
+    static constexpr QLatin1StringView _enumStringsJsonKey{"enumStrings"};
+    static constexpr QLatin1StringView _enumValuesJsonKey{"enumValues"};
 
     // This is the newer json format for enums and bitmasks. They are used by the new COMPONENT_METADATA parameter metadata for example.
-    static constexpr const char *_enumValuesArrayJsonKey = "values";
-    static constexpr const char *_enumBitmaskArrayJsonKey = "bitmask";
-    static constexpr const char *_enumValuesArrayValueJsonKey = "value";
-    static constexpr const char *_enumValuesArrayDescriptionJsonKey = "description";
-    static constexpr const char *_enumBitmaskArrayIndexJsonKey = "index";
-    static constexpr const char *_enumBitmaskArrayDescriptionJsonKey = "description";
+    static constexpr QLatin1StringView _enumValuesArrayJsonKey{"values"};
+    static constexpr QLatin1StringView _enumBitmaskArrayJsonKey{"bitmask"};
+    static constexpr QLatin1StringView _enumValuesArrayValueJsonKey{"value"};
+    static constexpr QLatin1StringView _enumValuesArrayDescriptionJsonKey{"description"};
+    static constexpr QLatin1StringView _enumBitmaskArrayIndexJsonKey{"index"};
+    static constexpr QLatin1StringView _enumBitmaskArrayDescriptionJsonKey{"description"};
 
     static constexpr const char *_rgKnownTypeStrings[] = {
         "Uint8",
@@ -437,23 +452,28 @@ private:
         valueTypeCustom,
     };
 
-    static constexpr const char *_decimalPlacesJsonKey = "decimalPlaces";
-    static constexpr const char *_nameJsonKey = "name";
-    static constexpr const char *_typeJsonKey = "type";
-    static constexpr const char *_shortDescriptionJsonKey = "shortDesc";
-    static constexpr const char *_longDescriptionJsonKey = "longDesc";
-    static constexpr const char *_unitsJsonKey = "units";
-    static constexpr const char *_defaultValueJsonKey = "default";
-    static constexpr const char *_mobileDefaultValueJsonKey = "mobileDefault";
-    static constexpr const char *_minJsonKey = "min";
-    static constexpr const char *_maxJsonKey = "max";
-    static constexpr const char *_userMinJsonKey = "userMin";
-    static constexpr const char *_userMaxJsonKey = "userMax";
-    static constexpr const char *_incrementJsonKey = "increment";
-    static constexpr const char *_hasControlJsonKey = "control";
-    static constexpr const char *_qgcRebootRequiredJsonKey = "qgcRebootRequired";
-    static constexpr const char *_rebootRequiredJsonKey = "rebootRequired";
-    static constexpr const char *_categoryJsonKey = "category";
-    static constexpr const char *_groupJsonKey = "group";
-    static constexpr const char *_volatileJsonKey = "volatile";
+    static constexpr QLatin1StringView _decimalPlacesJsonKey{"decimalPlaces"};
+    static constexpr QLatin1StringView _maxStringLengthJsonKey{"maxStringLength"};
+    static constexpr QLatin1StringView _commentJsonKey{"comment"};
+    static constexpr QLatin1StringView _keywordsJsonKey{"keywords"};
+    static constexpr QLatin1StringView _nameJsonKey{"name"};
+    static constexpr QLatin1StringView _labelJsonKey{"label"};
+    static constexpr QLatin1StringView _typeJsonKey{"type"};
+    static constexpr QLatin1StringView _shortDescriptionJsonKey{"shortDesc"};
+    static constexpr QLatin1StringView _longDescriptionJsonKey{"longDesc"};
+    static constexpr QLatin1StringView _unitsJsonKey{"units"};
+    static constexpr QLatin1StringView _defaultValueJsonKey{"default"};
+    static constexpr QLatin1StringView _mobileDefaultValueJsonKey{"mobileDefault"};
+    static constexpr QLatin1StringView _minJsonKey{"min"};
+    static constexpr QLatin1StringView _maxJsonKey{"max"};
+    static constexpr QLatin1StringView _userMinJsonKey{"userMin"};
+    static constexpr QLatin1StringView _userMaxJsonKey{"userMax"};
+    static constexpr QLatin1StringView _incrementJsonKey{"increment"};
+    static constexpr QLatin1StringView _hasControlJsonKey{"control"};
+    static constexpr QLatin1StringView _qgcRebootRequiredJsonKey{"qgcRebootRequired"};
+    static constexpr QLatin1StringView _rebootRequiredJsonKey{"rebootRequired"};
+    static constexpr QLatin1StringView _categoryJsonKey{"category"};
+    static constexpr QLatin1StringView _groupJsonKey{"group"};
+    static constexpr QLatin1StringView _volatileJsonKey{"volatile"};
+    static constexpr QLatin1StringView _readOnlyJsonKey{"readOnly"};
 };

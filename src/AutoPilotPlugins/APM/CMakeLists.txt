@@ -3,16 +3,21 @@
 # ArduPilot-specific vehicle configuration and setup
 # ============================================================================
 
-target_sources(${CMAKE_PROJECT_NAME}
+target_sources(
+    ${CMAKE_PROJECT_NAME}
     PRIVATE
         APMAirframeComponent.cc
         APMAirframeComponent.h
         APMAirframeComponentController.cc
         APMAirframeComponentController.h
+        APMAirspeedComponent.cc
+        APMAirspeedComponent.h
         APMAutoPilotPlugin.cc
+        APMESCComponent.cc
+        APMESCComponent.h
         APMAutoPilotPlugin.h
-        APMCameraComponent.cc
-        APMCameraComponent.h
+        APMFailsafesComponent.cc
+        APMFailsafesComponent.h
         APMFlightModesComponent.cc
         APMFlightModesComponent.h
         APMFlightModesComponentController.cc
@@ -21,20 +26,26 @@ target_sources(${CMAKE_PROJECT_NAME}
         APMFollowComponent.h
         APMFollowComponentController.cc
         APMFollowComponentController.h
+        APMGimbalComponent.cc
+        APMGimbalComponent.h
         APMHeliComponent.cc
         APMHeliComponent.h
         APMLightsComponent.cc
         APMLightsComponent.h
+        APMLoggingComponent.cc
+        APMLoggingComponent.h
         APMMotorComponent.cc
         APMMotorComponent.h
+        APMServoComponent.cc
+        APMServoComponent.h
         APMPowerComponent.cc
         APMPowerComponent.h
         APMRadioComponent.cc
         APMRadioComponent.h
         APMRemoteSupportComponent.cc
         APMRemoteSupportComponent.h
-        APMSafetyComponent.cc
-        APMSafetyComponent.h
+        APMFlightSafetyComponent.cc
+        APMFlightSafetyComponent.h
         APMSensorsComponent.cc
         APMSensorsComponent.h
         APMSensorsComponentController.cc
@@ -45,48 +56,79 @@ target_sources(${CMAKE_PROJECT_NAME}
         APMSubMotorComponentController.h
         APMTuningComponent.cc
         APMTuningComponent.h
+        APMAdvancedTuningCopterComponent.cc
+        APMAdvancedTuningCopterComponent.h
 )
 
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+
+# ----------------------------------------------------------------------------
+# Code-generation: produce QML config pages from VehicleConfig.json definitions
+# ----------------------------------------------------------------------------
+
+set(APM_CONFIG_PAGES_DIR "${CMAKE_CURRENT_SOURCE_DIR}/VehicleConfig")
+set(APM_CONFIG_QML_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated")
+
+# Each <Name>.VehicleConfig.json produces <Name>Component.qml; the generator lists them
+file(GLOB _apm_config_page_definitions CONFIGURE_DEPENDS "${APM_CONFIG_PAGES_DIR}/*.VehicleConfig.json")
+
+qgc_add_qml_codegen(
+    GenerateConfigQmlAPM GENERATE_AT_CONFIGURE LIST_OUTPUTS
+    GENERATOR_MODULE tools.generators.config_qml.generate_pages
+    OUTPUT_DIR "${APM_CONFIG_QML_GEN_DIR}"
+    EXTRA_ARGS --pages-dir "${APM_CONFIG_PAGES_DIR}"
+    DEPENDS ${_apm_config_page_definitions}
+    COMMENT "Generating APM QML config pages from VehicleConfig.json definitions"
+)
+set(_apm_config_generated_qml ${GenerateConfigQmlAPM_OUTPUTS})
 
 # ----------------------------------------------------------------------------
 # APM QML Module
 # ----------------------------------------------------------------------------
 qt_add_library(AutoPilotPluginsAPMModule STATIC)
 
-qt_add_qml_module(AutoPilotPluginsAPMModule
+# Ensure generated files exist before the module is built
+add_dependencies(AutoPilotPluginsAPMModule GenerateConfigQmlAPM)
+
+qt_add_qml_module(
+    AutoPilotPluginsAPMModule
     URI QGroundControl.AutoPilotPlugins.APM
     VERSION 1.0
     RESOURCE_PREFIX /qml
     QML_FILES
+        # Generated from VehicleConfig.json definitions (output in build tree)
+        ${_apm_config_generated_qml}
+        # Hand-coded pages and components
         APMAirframeComponent.qml
         APMAirframeComponentSummary.qml
-        APMCameraComponent.qml
-        APMCameraComponentSummary.qml
-        APMCameraSubComponent.qml
+        APMAirspeedComponent.qml
+        APMAirspeedComponentSummary.qml
+        APMBatteryParams.qml
+        APMCalcAmpsPerVoltDialog.qml
+        APMCalcVoltageDividerDialog.qml
+        APMESCComponent.qml
+        APMESCComponentSummary.qml
+        APMFailsafesComponentSummary.qml
+        APMFailsafesComponentSummarySub.qml
         APMFlightModesComponent.qml
         APMFlightModesComponentSummary.qml
         APMFollowComponent.qml
         APMFollowComponentSummary.qml
+        APMGimbalComponent.qml
+        APMGimbalInstance.qml
+        APMGimbalParams.qml
         APMHeliComponent.qml
         APMLightsComponent.qml
         APMLightsComponentSummary.qml
         APMMotorComponent.qml
+        APMServoComponent.qml
         APMNotSupported.qml
-        APMPowerComponent.qml
         APMPowerComponentSummary.qml
         APMRadioComponentSummary.qml
         APMRemoteSupportComponent.qml
-        APMSafetyComponent.qml
-        APMSafetyComponentCopter.qml
-        APMSafetyComponentPlane.qml
-        APMSafetyComponentRover.qml
-        APMSafetyComponentSub.qml
-        APMSafetyComponentSummary.qml
-        APMSafetyComponentSummaryCopter.qml
-        APMSafetyComponentSummaryPlane.qml
-        APMSafetyComponentSummaryRover.qml
-        APMSafetyComponentSummarySub.qml
+        APMFlightSafetyComponentSub.qml
+        APMFlightSafetyComponentSummary.qml
+        APMFlightSafetyComponentSummarySub.qml
         APMSensorsComponent.qml
         APMSensorsComponentSummary.qml
         APMSensorIdDecoder.qml
@@ -94,15 +136,88 @@ qt_add_qml_module(AutoPilotPluginsAPMModule
         APMSubFrameComponent.qml
         APMSubFrameComponentSummary.qml
         APMSubMotorComponent.qml
-        APMTuningComponentCopter.qml
-        APMTuningComponentSub.qml
+        APMAutoTuneChannelSelector.qml
+        APMAdvancedTuningCopterComponent.qml
+    RESOURCES
+        VehicleConfig/APMFailsafes.VehicleConfig.json
+        VehicleConfig/APMLogging.VehicleConfig.json
+        VehicleConfig/APMPower.VehicleConfig.json
+        VehicleConfig/APMFlightSafety.VehicleConfig.json
+        VehicleConfig/APMTuningCopter.VehicleConfig.json
     NO_PLUGIN
 )
 
 # ----------------------------------------------------------------------------
 # APM Component Metadata
 # ----------------------------------------------------------------------------
-qt_add_resources(${CMAKE_PROJECT_NAME} autopilot_plugin_apm_resource
+qt_add_resources(
+    ${CMAKE_PROJECT_NAME} autopilot_plugin_apm_resource
     PREFIX "/json"
-    FILES APMFollowComponent.FactMetaData.json
+    FILES
+        APMFollowComponent.FactMetaData.json
+)
+
+qt_add_resources(
+    ${CMAKE_PROJECT_NAME} autopilot_plugin_apm_images
+    PREFIX "/res"
+    BASE "${CMAKE_SOURCE_DIR}/resources"
+    FILES
+        "${CMAKE_SOURCE_DIR}/resources/helicoptericon.svg"
+)
+
+# Sub frame images: registered under URL /qmlimages/Frames/<NiceName>.png with
+# on-disk filenames mapped via QT_RESOURCE_ALIAS.
+set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/src/AutoPilotPlugins/APM/Images/bluerov-frame.png"
+    PROPERTIES
+        QT_RESOURCE_ALIAS "BlueROV1.png"
+)
+set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/src/AutoPilotPlugins/APM/Images/simple3-frame.png"
+    PROPERTIES
+        QT_RESOURCE_ALIAS "SimpleROV-3.png"
+)
+set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/src/AutoPilotPlugins/APM/Images/simple4-frame.png"
+    PROPERTIES
+        QT_RESOURCE_ALIAS "SimpleROV-4.png"
+)
+set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/src/AutoPilotPlugins/APM/Images/simple5-frame.png"
+    PROPERTIES
+        QT_RESOURCE_ALIAS "SimpleROV-5.png"
+)
+set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/src/AutoPilotPlugins/APM/Images/vectored-frame.png"
+    PROPERTIES
+        QT_RESOURCE_ALIAS "Vectored.png"
+)
+set_source_files_properties(
+    "${CMAKE_SOURCE_DIR}/src/AutoPilotPlugins/APM/Images/vectored6dof-frame.png"
+    PROPERTIES
+        QT_RESOURCE_ALIAS "Vectored6DOF.png"
+)
+
+qt_add_resources(
+    ${CMAKE_PROJECT_NAME} autopilot_plugin_apm_frames
+    PREFIX "/qmlimages/Frames"
+    BASE "${CMAKE_SOURCE_DIR}/src/AutoPilotPlugins/APM/Images"
+    FILES
+        "${CMAKE_SOURCE_DIR}/src/AutoPilotPlugins/APM/Images/bluerov-frame.png"
+        "${CMAKE_SOURCE_DIR}/src/AutoPilotPlugins/APM/Images/simple3-frame.png"
+        "${CMAKE_SOURCE_DIR}/src/AutoPilotPlugins/APM/Images/simple4-frame.png"
+        "${CMAKE_SOURCE_DIR}/src/AutoPilotPlugins/APM/Images/simple5-frame.png"
+        "${CMAKE_SOURCE_DIR}/src/AutoPilotPlugins/APM/Images/vectored-frame.png"
+        "${CMAKE_SOURCE_DIR}/src/AutoPilotPlugins/APM/Images/vectored6dof-frame.png"
+)
+
+qt_add_resources(
+    ${CMAKE_PROJECT_NAME} autopilot_plugin_apm_qmlimages
+    PREFIX "/qmlimages"
+    BASE "${CMAKE_SOURCE_DIR}/src/AutoPilotPlugins/APM/Images"
+    FILES
+        "${CMAKE_SOURCE_DIR}/src/AutoPilotPlugins/APM/Images/ForwardingSupportIcon.svg"
+        "${CMAKE_SOURCE_DIR}/src/AutoPilotPlugins/APM/Images/ForwardingSupportIconGreen.svg"
+        "${CMAKE_SOURCE_DIR}/src/AutoPilotPlugins/APM/Images/LightsComponentIcon.png"
+        "${CMAKE_SOURCE_DIR}/src/AutoPilotPlugins/APM/Images/SubFrameComponentIcon.png"
 )

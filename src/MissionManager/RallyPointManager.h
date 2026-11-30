@@ -1,26 +1,25 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 #pragma once
 
+#include <QtCore/QList>
 #include <QtCore/QObject>
+#include <QtCore/QString>
 #include <QtPositioning/QGeoCoordinate>
-#include <QtCore/QLoggingCategory>
 
+#include "MAVLinkEnums.h"
 #include "PlanManager.h"
 
 class Vehicle;
 
-Q_DECLARE_LOGGING_CATEGORY(RallyPointManagerLog)
+/// A rally point as exchanged with the vehicle
+struct RallyPointData
+{
+    QGeoCoordinate coordinate;
+    MAV_FRAME frame = MAV_FRAME_GLOBAL_RELATIVE_ALT;  ///< Frame of coordinate.altitude()
+};
 
-/// This is the base class for firmware specific rally point managers. A rally point manager is responsible
+/// \brief This is the base class for firmware specific rally point managers. A rally point manager is responsible
 /// for communicating with the vehicle to set/get rally points.
+
 class RallyPointManager : public PlanManager
 {
     Q_OBJECT
@@ -29,11 +28,13 @@ public:
     RallyPointManager(Vehicle* vehicle);
     ~RallyPointManager();
 
-    bool                    supported       (void) const;
-    void                    sendToVehicle   (const QList<QGeoCoordinate>& rgPoints);
-    void                    removeAll       (void);
-    QString                 editorQml       (void) const                            { return QStringLiteral("qrc:/FirmwarePlugin/RallyPointEditor.qml"); }
-    QList<QGeoCoordinate>   points          (void) const                            { return _rgPoints; }
+    bool supported(void) const;
+    void sendToVehicle(const QList<RallyPointData>& rgPoints);
+    void removeAll(void);
+
+    QString editorQml(void) const { return QStringLiteral("qrc:/FirmwarePlugin/RallyPointEditor.qml"); }
+
+    QList<RallyPointData> points(void) const { return _rgPoints; }
 
     /// Error codes returned in error signal
     typedef enum {
@@ -57,6 +58,6 @@ private slots:
 protected:
     void _sendError(ErrorCode_t errorCode, const QString& errorMsg);
 
-    QList<QGeoCoordinate> _rgPoints;
-    QList<QGeoCoordinate> _rgSendPoints;
+    QList<RallyPointData> _rgPoints;
+    QList<RallyPointData> _rgSendPoints;
 };

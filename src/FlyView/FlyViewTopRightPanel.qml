@@ -1,12 +1,3 @@
-/****************************************************************************
- *
- * (c) 2009-2020 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 import QtQuick
 import QtQuick.Layouts
 
@@ -35,9 +26,9 @@ Rectangle {
                                             ) + ScreenTools.defaultFontPixelHeight
     property real  contentHeight:           Math.min(
                                                 maximumHeight,
-                                                topRightPanelColumnLayout.implicitHeight + topRightPanelColumnLayout.spacing * ( topRightPanelColumnLayout.children.length - 1)
+                                                topRightPanelColumnLayout.implicitHeight + topRightPanelColumnLayout.anchors.margins * 2
                                             )
-    property real  minimumHeight:           selectedVehiclesLabel.height + swipeViewContainer.height
+    property real  minimumHeight:           swipeViewContainer.implicitHeight
     property real  maximumHeight
 
     QGCPalette { id: qgcPal }
@@ -49,19 +40,8 @@ Rectangle {
     ColumnLayout {
         id:                 topRightPanelColumnLayout
         anchors.fill:       parent
-        anchors.margins:    ScreenTools.defaultFontPixelHeight / 2
-        spacing:            ScreenTools.defaultFontPixelHeight / 2
-
-        QGCLabel {
-            id: selectedVehiclesLabel
-            text: {
-                let ids = Array.from({length: selectedVehicles.count}, (_, i) =>
-                    selectedVehicles.get(i).id
-                ).sort((a, b) => a - b)
-                .join(", ")
-                return qsTr("Selected: ") + ids
-            }
-        }
+        anchors.margins:    topRightPanel.color.a ? ScreenTools.defaultFontPixelHeight / 2 : 0
+        spacing:            ScreenTools.defaultFontPixelWidth * 0.75
 
         MultiVehicleList {
             id:                    multiVehicleList
@@ -78,7 +58,7 @@ Rectangle {
                     anchors.top:        parent.top
                     anchors.margins:    0
                     height:             1
-                    color:              QGroundControl.globalPalette.groupBorder
+                    color:              QGroundControl.globalPalette.borderSubtle
                 }
 
                 gradient: Gradient {
@@ -96,7 +76,7 @@ Rectangle {
                     anchors.bottom:     parent.bottom
                     anchors.margins:    0
                     height:             1
-                    color:              QGroundControl.globalPalette.groupBorder
+                    color:              QGroundControl.globalPalette.borderSubtle
                 }
             }
 
@@ -131,7 +111,13 @@ Rectangle {
                         implicitWidth:          Math.max(selectionRowLayout.width, actionRowLayout.width) + ScreenTools.defaultFontPixelHeight * 4
 
                         QGCLabel {
-                            text:               qsTr("Multi Vehicle Selection")
+                            text: {
+                                let ids = Array.from({length: selectedVehicles.count}, (_, i) =>
+                                    selectedVehicles.get(i).id
+                                ).sort((a, b) => a - b)
+                                .join(", ")
+                                return qsTr("Vehicles Selected: ") + (ids ? ids : "-")
+                            }
                             Layout.alignment:   Qt.AlignHCenter
                         }
 
@@ -217,8 +203,6 @@ Rectangle {
                         anchors.horizontalCenter:   parent.horizontalCenter
                         sourceComponent:            globals.activeVehicle ? photoVideoControlComponent : undefined
 
-                        property real rightEdgeCenterInset: visible ? parent.width - x : 0
-
                         Component {
                             id: photoVideoControlComponent
 
@@ -241,7 +225,7 @@ Rectangle {
                     height:    ScreenTools.defaultFontPixelHeight  / 2
                     width:     height
                     radius:    width / 2
-                    color:     model.index === pageIndicator.currentIndex ? qgcPal.text : qgcPal.button
+                    color:     model.index === pageIndicator.currentIndex ? qgcPal.textPrimary : qgcPal.textSecondary
                     opacity:   model.index === pageIndicator.currentIndex ? 0.9 : 0.3
                 }
             }

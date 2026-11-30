@@ -1,12 +1,3 @@
-/****************************************************************************
- *
- * (c) 2009-2020 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
@@ -60,7 +51,7 @@ Item {
     function pauseAvailable() {
         for (var i = 0; i < selectedVehicles.count; i++) {
             var vehicle = selectedVehicles.get(i)
-            if (vehicle.armed === true && vehicle.pauseVehicleSupported) {
+            if (vehicle.armed === true && vehicle.supports.pauseVehicle) {
                 return true
             }
         }
@@ -114,7 +105,7 @@ Item {
         anchors.right:      parent.right
         anchors.top:        parent.top
         anchors.bottom:     parent.bottom
-        spacing:            ScreenTools.defaultFontPixelHeight / 2
+        spacing:            ScreenTools.defaultFontPixelWidth * 0.75
         orientation:        ListView.Vertical
         model:              QGroundControl.multiVehicleManager.vehicles
         cacheBuffer:        _cacheBuffer < 0 ? 0 : _cacheBuffer
@@ -125,10 +116,10 @@ Item {
         delegate: Rectangle {
             width:          vehicleList.width
             height:         innerColumn.height + _margin * 2
-            color:          QGroundControl.multiVehicleManager.activeVehicle == _vehicle ? _activeVehicleColor : qgcPal.button
+            color:          QGroundControl.multiVehicleManager.activeVehicle == _vehicle ? _activeVehicleColor : qgcPal.windowCard
             radius:         _margin
             border.width:   _vehicle && vehicleSelected(_vehicle.id) ? 2 : 0
-            border.color:   qgcPal.text
+            border.color:   qgcPal.textPrimary
 
             property var    _vehicle:   object
 
@@ -160,21 +151,21 @@ Item {
                     QGCLabel {
                         text: " | "
                         font.pointSize:       ScreenTools.largeFontPointSize
-                        color:                qgcPal.text
+                        color:                qgcPal.textPrimary
                         Layout.alignment:     Qt.AlignHCenter
                     }
 
                     QGCLabel {
                         text:                 _vehicle ? _vehicle.id : ""
                         font.pointSize:       ScreenTools.largeFontPointSize
-                        color:                qgcPal.text
+                        color:                qgcPal.textPrimary
                         Layout.alignment:     Qt.AlignHCenter
                     }
 
                     QGCLabel {
                         text: " | "
                         font.pointSize:       ScreenTools.largeFontPointSize
-                        color:                qgcPal.text
+                        color:                qgcPal.textPrimary
                         Layout.alignment:     Qt.AlignHCenter
                     }
 
@@ -186,14 +177,14 @@ Item {
                         FlightModeMenu {
                             Layout.alignment:     Qt.AlignHCenter
                             font.pointSize:       ScreenTools.largeFontPointSize
-                            color:                qgcPal.text
+                            color:                qgcPal.textPrimary
                             currentVehicle:       _vehicle
                         }
 
                         QGCLabel {
                             Layout.alignment:     Qt.AlignHCenter
                             text:                 _vehicle && _vehicle.armed ? qsTr("Armed") : qsTr("Disarmed")
-                            color:                qgcPal.text
+                            color:                qgcPal.textPrimary
                         }
                     }
                 }

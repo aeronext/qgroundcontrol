@@ -1,13 +1,3 @@
-/****************************************************************************
- *
- * (c) 2009-2024 QGROUNDCONTROL PROJECT <http://www.qgroundcontrol.org>
- *
- * QGroundControl is licensed according to the terms in the file
- * COPYING.md in the root of the source code directory.
- *
- ****************************************************************************/
-
-
 #pragma once
 
 #include "VehicleComponent.h"
@@ -27,11 +17,18 @@ public:
     virtual QString description(void) const;
     virtual QString iconResource(void) const;
     virtual bool requiresSetup(void) const;
+
+    virtual int setupOrder() const { return 2; }
     virtual bool setupComplete(void) const;
     virtual QUrl setupSource(void) const;
-    virtual QUrl summaryQmlSource(void) const;
+
+    virtual QUrl summaryQmlSource(void) const { return QUrl(); }
+
+    virtual QList<VehicleSummaryItem> summaryItems() const;
+    virtual QStringList summaryChangedTriggerList() const;
+
+    virtual void setupTriggerSignals();
 
 private:
-    const QString   _name;
-    QVariantList    _summaryItems;
+    const QString _name;
 };
