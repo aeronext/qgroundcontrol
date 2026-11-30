@@ -54,11 +54,13 @@ if [[ -z "$CUSTOM_SOURCE_DIR" ]]; then
     export CUSTOM_BUILD=OFF
     export CUSTOM_UI_BUILD=OFF
 else
-    # customディレクトリが存在しない場合、カスタムディレクトリをcustomにリネーム
-    if [[ ! -d "/project/source/custom" ]]; then
-        echo "カスタムディレクトリを custom にリネーム中..."
-        cp "$CUSTOM_SOURCE_DIR" "/project/source/custom"
-        echo "✅ リネーム完了: $(basename "$CUSTOM_SOURCE_DIR") → custom"
+    # カスタムディレクトリを毎回 custom にコピーし直す
+    # （古い custom が残っていると、編集内容がビルドに反映されないため）
+    if [[ "$CUSTOM_SOURCE_DIR" != "/project/source/custom" ]]; then
+        echo "カスタムディレクトリを custom にコピー中..."
+        rm -rf "/project/source/custom"
+        cp -r "$CUSTOM_SOURCE_DIR" "/project/source/custom"
+        echo "✅ コピー完了: $(basename "$CUSTOM_SOURCE_DIR") → custom"
     fi
 
     # カスタムディレクトリの内容を確認

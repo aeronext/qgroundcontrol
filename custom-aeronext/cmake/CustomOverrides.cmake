@@ -13,12 +13,12 @@ set(QGC_APP_NAME "NextControl" CACHE STRING "App Name" FORCE)
 # ----------------------------------------------------------------------------
 
 # macOS Icon
-if(EXISTS "${CMAKE_SOURCE_DIR}/custom/res/icons/qgroundcontrol.icns")
+if(EXISTS "${CMAKE_SOURCE_DIR}/custom/res/icons/custom_qgroundcontrol.icns")
     set(QGC_MACOS_ICON_PATH "${CMAKE_SOURCE_DIR}/custom/res/icons/custom_qgroundcontrol.icns" CACHE FILEPATH "MacOS Icon Path" FORCE)
 endif()
 
 # Linux AppImage Icon
-if(EXISTS "${CMAKE_SOURCE_DIR}/custom/res/icons/qgroundcontrol.svg")
+if(EXISTS "${CMAKE_SOURCE_DIR}/custom/res/icons/custom_qgroundcontrol.svg")
     set(QGC_APPIMAGE_ICON_SCALABLE_PATH "${CMAKE_SOURCE_DIR}/custom/res/icons/custom_qgroundcontrol.svg" CACHE FILEPATH "AppImage Icon SVG Path" FORCE)
 endif()
 
@@ -31,3 +31,11 @@ endif()
 if(EXISTS "${CMAKE_SOURCE_DIR}/custom/deploy/windows/WindowsQGC.ico")
     set(QGC_WINDOWS_ICON_PATH "${CMAKE_SOURCE_DIR}/custom/deploy/windows/WindowsQGC.ico" CACHE FILEPATH "Windows Icon Path" FORCE)
 endif()
+
+# ----------------------------------------------------------------------------
+# Feature Set Customization
+# ----------------------------------------------------------------------------
+
+# CustomFirmwarePluginFactory が PX4 を担当するため、標準の PX4 ファクトリは無効化する
+# （両方が登録されると PX4 機体にどちらのプラグインが使われるか不定になる）
+set(QGC_DISABLE_PX4_PLUGIN_FACTORY ON CACHE BOOL "Disable PX4 Plugin Factory" FORCE)
