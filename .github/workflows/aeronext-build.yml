@@ -145,7 +145,7 @@ jobs:
       - name: Use the android-33 SDK platform only
         run: |
           SDKMANAGER="${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
-          yes | "${SDKMANAGER}" "platforms;android-33" > /dev/null
+          "${SDKMANAGER}" "platforms;android-33" < <(yes) > /dev/null
           "${SDKMANAGER}" --list_installed | grep "platforms;android-" | grep -v "platforms;android-33 " | awk '{print $1}' | xargs -r -I {} "${SDKMANAGER}" --uninstall "{}"
           "${SDKMANAGER}" --list_installed | grep "platforms;android-"
           if [ -n "${JAVA_HOME_11_X64:-}" ]; then echo "JAVA_HOME=${JAVA_HOME_11_X64}" >> "${GITHUB_ENV}"; fi
