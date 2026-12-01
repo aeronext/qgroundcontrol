@@ -1,14 +1,13 @@
 name: NextControl Build (v4.4.5)
 
-# AERONEXT NextControl (custom-aeronext) packages for Linux, Android and Windows.
-# Every package is kept as a workflow artifact; nothing is published or signed for release.
+# AERONEXT NextControl (custom-aeronext): unit tests plus Linux, Android and Windows packages.
+# Packages are kept as workflow artifacts. A v4.4.5-aeronext* tag also publishes them as a
+# GitHub Release, once the tests and every package build have passed.
 # qmake only picks up a custom build from a directory named "custom", so each job copies
 # custom-aeronext there first.
 
 on:
   push:
-    branches:
-      - aeronext-v4.4.5
     tags:
       - 'v4.4.5-aeronext*'
   workflow_dispatch:
@@ -26,6 +25,52 @@ env:
   ARTIFACT_RETENTION_DAYS: 30
 
 jobs:
+  # v4.4 compiles the unit tests only with the PX4 plugin factory, which NextControl replaces,
+  # so the tests run on the stock (non-custom) build of the same sources.
+  test:
+    name: Unit tests
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: linux
+          target: desktop
+          dir: ${{ runner.temp }}
+          modules: qtcharts
+          setup-python: true
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev libxkbcommon-x11-0 libgstreamer-plugins-base1.0-dev \
+            libgstreamer1.0-0:amd64 libgstreamer1.0-dev libunwind-dev xvfb
+
+      - name: Build
+        run: |
+          mkdir -p "${RUNNER_TEMP}/shadow_build_dir"
+          cd "${RUNNER_TEMP}/shadow_build_dir"
+          qmake -r "${GITHUB_WORKSPACE}/qgroundcontrol.pro" CONFIG+=debug CONFIG+=${BUILD_CONFIG}
+          make -j"$(nproc)"
+
+      - name: Run unit tests
+        working-directory: ${{ runner.temp }}/shadow_build_dir
+        run: |
+          mkdir -p ~/.config/QtProject/
+          cp "${GITHUB_WORKSPACE}/test/qtlogging.ini" ~/.config/QtProject/
+          xvfb-run -a ./staging/QGroundControl --unittest
+
   linux:
     name: Linux AppImage
     runs-on: ubuntu-22.04
@@ -244,7 +289,7 @@ jobs:
   release:
     name: Publish GitHub Release
     if: github.ref_type == 'tag'
-    needs: [linux, android, windows]
+    needs: [test, linux, android, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
