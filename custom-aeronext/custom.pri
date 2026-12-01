@@ -9,8 +9,8 @@ VERSION = $$section(VERSION, ".", 0, 2)
 # ArduPilot 機も使うため、本家サンプルにある APM 無効化（QGC_DISABLE_APM_*）は行わない。
 # 無効化すると ArduPilot 機が汎用プラグイン扱いになり「Guided mode not supported by Vehicle.」になる。
 
-# We implement our own PX4 plugin factory
-CONFIG  += QGC_DISABLE_PX4_PLUGIN_FACTORY
+# PX4 機も本家と同じ動作にするため、PX4 プラグインファクトリも無効化しない
+# （本家サンプルの独自ファクトリは飛行モードを Hold/RTL/Mission に絞るなどの見本用の挙動だった）。
 
 # Branding
 
@@ -47,24 +47,6 @@ HEADERS += \
 
 INCLUDEPATH += \
     $$PWD/src \
-
-#-------------------------------------------------------------------------------------
-# Custom Firmware/AutoPilot Plugin
-
-INCLUDEPATH += \
-    $$PWD/src/FirmwarePlugin \
-    $$PWD/src/AutoPilotPlugin
-
-HEADERS+= \
-    $$PWD/src/AutoPilotPlugin/CustomAutoPilotPlugin.h \
-    $$PWD/src/FirmwarePlugin/CustomFirmwarePlugin.h \
-    $$PWD/src/FirmwarePlugin/CustomFirmwarePluginFactory.h \
-
-SOURCES += \
-    $$PWD/src/AutoPilotPlugin/CustomAutoPilotPlugin.cc \
-    $$PWD/src/FirmwarePlugin/CustomFirmwarePlugin.cc \
-    $$PWD/src/FirmwarePlugin/CustomFirmwarePluginFactory.cc \
-
 
 #-------------------------------------------------------------------------------------
 # AERONEXT アイコン（qgroundcontrol.pro の既定値をここで上書きする）

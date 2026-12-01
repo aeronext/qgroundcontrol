@@ -151,26 +151,6 @@ bool CustomPlugin::overrideSettingsGroupVisibility(QString name)
     return true;
 }
 
-// This allows you to override/hide QGC Application settings
-bool CustomPlugin::adjustSettingMetaData(const QString& settingsGroup, FactMetaData& metaData)
-{
-    bool parentResult = QGCCorePlugin::adjustSettingMetaData(settingsGroup, metaData);
-
-    if (settingsGroup == AppSettings::settingsGroup) {
-        // This tells QGC than when you are creating Plans while not connected to a vehicle
-        // the specific firmware/vehicle the plan is for.
-        if (metaData.name() == AppSettings::offlineEditingFirmwareClassName) {
-            metaData.setRawDefaultValue(QGCMAVLink::FirmwareClassPX4);
-            return false;
-        } else if (metaData.name() == AppSettings::offlineEditingVehicleClassName) {
-            metaData.setRawDefaultValue(QGCMAVLink::VehicleClassMultiRotor);
-            return false;
-        }
-    }
-
-    return parentResult;
-}
-
 // This modifies QGC colors palette to match possible custom corporate branding
 // ----------------------------------------------------------------------------
 // AERONEXT ブランドパレット（https://aeronext.co.jp/ のサイトCSSより）

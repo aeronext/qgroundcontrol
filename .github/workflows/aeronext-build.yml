@@ -25,8 +25,6 @@ env:
   ARTIFACT_RETENTION_DAYS: 30
 
 jobs:
-  # v4.4 compiles the unit tests only with the PX4 plugin factory, which NextControl replaces,
-  # so the tests run on the stock (non-custom) build of the same sources.
   test:
     name: Unit tests
     runs-on: ubuntu-22.04
@@ -40,6 +38,9 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
+
+      - name: Use custom-aeronext as the custom build
+        run: cp -r custom-aeronext custom
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
@@ -69,7 +70,7 @@ jobs:
         run: |
           mkdir -p ~/.config/QtProject/
           cp "${GITHUB_WORKSPACE}/test/qtlogging.ini" ~/.config/QtProject/
-          xvfb-run -a ./staging/QGroundControl --unittest
+          xvfb-run -a ./staging/NextControl --unittest
 
   linux:
     name: Linux AppImage
