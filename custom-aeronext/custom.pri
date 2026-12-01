@@ -3,9 +3,8 @@ message("Adding Custom Plugin")
 #-- Version
 #   本家 QGC と同じバージョン表記（git describe の v4.4.5 系）をそのまま使う
 
-# Build a single flight stack by disabling APM support
-CONFIG  += QGC_DISABLE_APM_MAVLINK
-CONFIG  += QGC_DISABLE_APM_PLUGIN QGC_DISABLE_APM_PLUGIN_FACTORY
+# ArduPilot 機も使うため、本家サンプルにある APM 無効化（QGC_DISABLE_APM_*）は行わない。
+# 無効化すると ArduPilot 機が汎用プラグイン扱いになり「Guided mode not supported by Vehicle.」になる。
 
 # We implement our own PX4 plugin factory
 CONFIG  += QGC_DISABLE_PX4_PLUGIN_FACTORY

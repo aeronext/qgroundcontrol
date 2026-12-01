@@ -38,7 +38,7 @@ docker run --rm \
     "${IMAGE_NAME}" \
     bash -c 'set -e
         cd /project/build
-        qmake -r /project/source/qgroundcontrol.pro CONFIG+=installer CONFIG+=release
+        qmake -r /project/source/qgroundcontrol.pro CONFIG+=installer CONFIG+=release CONFIG+=StableBuild
         make -j"$(nproc)"
         /project/source/deploy/create_linux_appimage.sh /project/source ./staging ./package'
 
