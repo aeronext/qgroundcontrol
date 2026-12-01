@@ -1,0 +1,236 @@
+name: NextControl Build (v4.4.5)
+
+# AERONEXT NextControl (custom-aeronext) packages for Linux, Android and Windows.
+# Every package is kept as a workflow artifact; nothing is published or signed for release.
+# qmake only picks up a custom build from a directory named "custom", so each job copies
+# custom-aeronext there first.
+
+on:
+  push:
+    branches:
+      - aeronext-v4.4.5
+    tags:
+      - 'v4.4.5-aeronext*'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  QT_VERSION: 5.15.2
+  BUILD_CONFIG: StableBuild
+  ARTIFACT_RETENTION_DAYS: 30
+
+jobs:
+  linux:
+    name: Linux AppImage
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      QGC_CUSTOM_APP_NAME: NextControl
+      QGC_CUSTOM_BINARY_NAME: NextControl
+      QGC_CUSTOM_LINUX_START_SH: ${{ github.workspace }}/custom/deploy/qgroundcontrol-start.sh
+      QGC_CUSTOM_APP_ICON: ${{ github.workspace }}/custom/res/Images/CustomAppIcon.png
+      QGC_CUSTOM_APP_ICON_NAME: CustomAppIcon
+      APPIMAGE_EXTRACT_AND_RUN: 1
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Use custom-aeronext as the custom build
+        run: cp -r custom-aeronext custom
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: linux
+          target: desktop
+          dir: ${{ runner.temp }}
+          modules: qtcharts
+          setup-python: true
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsdl2-dev libgstreamer-plugins-base1.0-dev libgstreamer1.0-0:amd64 \
+            libgstreamer1.0-dev libunwind-dev binutils patchelf libfuse2
+
+      - name: Build
+        run: |
+          mkdir -p "${RUNNER_TEMP}/shadow_build_dir"
+          cd "${RUNNER_TEMP}/shadow_build_dir"
+          qmake -r "${GITHUB_WORKSPACE}/qgroundcontrol.pro" CONFIG+=installer CONFIG+=release CONFIG+=${BUILD_CONFIG}
+          make -j"$(nproc)"
+
+      - name: Create AppImage
+        working-directory: ${{ runner.temp }}/shadow_build_dir
+        run: ${GITHUB_WORKSPACE}/deploy/create_linux_appimage.sh "${GITHUB_WORKSPACE}" ./staging ./package
+
+      - name: Upload AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: NextControl-v4.4.5.AppImage
+          path: ${{ runner.temp }}/shadow_build_dir/package/NextControl.AppImage
+          if-no-files-found: error
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
+
+  android:
+    name: Android APK ${{ matrix.eabi }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - eabi: armeabi-v7a
+            bitness: 32
+          - eabi: arm64-v8a
+            bitness: 64
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Use custom-aeronext as the custom build
+        run: cp -r custom-aeronext custom
+
+      # The Android version code is built from a numeric v#.#.#[-N] tag, so describe from the
+      # upstream release tag instead of the non-numeric "-aeronext.N" tags.
+      - name: Describe the version from upstream v4.4.5
+        run: |
+          git fetch --no-tags https://github.com/mavlink/qgroundcontrol.git refs/tags/v4.4.5:refs/tags/v4.4.5
+          git tag -l '*-aeronext*' | xargs -r git tag -d
+          git describe --tags
+
+      - name: Free Disk Space (Ubuntu)
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          android: 'false'
+        continue-on-error: true
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: linux
+          target: android
+          dir: ${{ runner.temp }}
+          modules: qtcharts
+          setup-python: true
+
+      - name: Install Android NDK
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r21e
+          add-to-path: false
+
+      - name: Remove Android SDKs to force usage of android-33 only
+        run: ${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager --list_installed | grep "platforms;android-" | grep -v "platforms;android-33 " | awk '{print $1}' | xargs -I {} ${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager --uninstall "{}"
+
+      - name: Install GStreamer
+        run: |
+          wget --quiet https://gstreamer.freedesktop.org/data/pkg/android/1.18.6/gstreamer-1.0-android-universal-1.18.6.tar.xz
+          mkdir gstreamer-1.0-android-universal-1.18.6
+          tar xf gstreamer-1.0-android-universal-1.18.6.tar.xz -C gstreamer-1.0-android-universal-1.18.6
+
+      # Without ANDROID_KEYSTORE_PASSWORD the build produces a debug-signed APK.
+      - name: Build
+        env:
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_LATEST_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/shadow_build_dir"
+          cd "${RUNNER_TEMP}/shadow_build_dir"
+          qmake -r "${GITHUB_WORKSPACE}/qgroundcontrol.pro" -spec android-clang CONFIG+=${BUILD_CONFIG} CONFIG+=installer ANDROID_ABIS="${{ matrix.eabi }}"
+          make -j"$(nproc)"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: NextControl-v4.4.5-${{ matrix.bitness }}bit.apk
+          path: ${{ runner.temp }}/shadow_build_dir/package/QGroundControl${{ matrix.bitness }}.apk
+          if-no-files-found: error
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
+
+  windows:
+    name: Windows installer
+    runs-on: windows-2022
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Use custom-aeronext as the custom build
+        shell: bash
+        run: cp -r custom-aeronext custom
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          host: windows
+          target: desktop
+          arch: win64_msvc2019_64
+          dir: ${{ runner.temp }}
+          modules: qtcharts
+          setup-python: false
+
+      - name: Download JOM and GStreamer
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest https://download.qt.io/official_releases/jom/jom.zip -OutFile "$env:RUNNER_TEMP\jom.zip"
+          Invoke-WebRequest https://s3-us-west-2.amazonaws.com/qgroundcontrol/dependencies/gstreamer-1.0-msvc-x86_64-1.18.1.msi -OutFile "$env:RUNNER_TEMP\gstreamer-1.0-msvc-x86_64-1.18.1.msi"
+          Invoke-WebRequest https://s3-us-west-2.amazonaws.com/qgroundcontrol/dependencies/gstreamer-1.0-devel-msvc-x86_64-1.18.1.msi -OutFile "$env:RUNNER_TEMP\gstreamer-1.0-devel-msvc-x86_64-1.18.1.msi"
+
+      - name: Install JOM and GStreamer
+        working-directory: ${{ runner.temp }}
+        run: |
+          7z x jom.zip -ojom
+          start /wait msiexec /package ${{ runner.temp }}\gstreamer-1.0-msvc-x86_64-1.18.1.msi /passive ADDLOCAL=ALL
+          start /wait msiexec /package ${{ runner.temp }}\gstreamer-1.0-devel-msvc-x86_64-1.18.1.msi /passive ADDLOCAL=ALL
+
+      - name: Set up Visual Studio shell
+        uses: egor-tensin/vs-shell@v2
+        with:
+          arch: x64
+
+      - name: Build
+        run: |
+          mkdir ${{ runner.temp }}\shadow_build_dir
+          cd /d ${{ runner.temp }}\shadow_build_dir
+          qmake -r ${{ github.workspace }}\qgroundcontrol.pro CONFIG+=installer CONFIG+=release CONFIG+=${{ env.BUILD_CONFIG }}
+          ${{ runner.temp }}\jom\jom -j4
+
+      - name: Upload Installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: NextControl-v4.4.5-installer.exe
+          path: ${{ runner.temp }}\shadow_build_dir\staging\NextControl-installer.exe
+          if-no-files-found: error
+          retention-days: ${{ env.ARTIFACT_RETENTION_DAYS }}
