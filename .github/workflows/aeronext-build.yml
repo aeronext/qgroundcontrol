@@ -1,12 +1,11 @@
 name: NextControl Build
 
-# AERONEXT NextControl (custom-aeronext) packages for Linux, Android and Windows.
-# Every package is kept as a workflow artifact; nothing is published or signed for release.
+# AERONEXT NextControl (custom-aeronext): unit tests plus Linux, Android and Windows packages.
+# Packages are kept as workflow artifacts. A v*-aeronext* tag also publishes them as a
+# GitHub Release, once the tests and every package build have passed.
 
 on:
   push:
-    branches:
-      - merge-upstream-master
     tags:
       - 'v*-aeronext*'
   workflow_dispatch:
@@ -25,6 +24,51 @@ env:
   ARTIFACT_RETENTION_DAYS: 30
 
 jobs:
+  test:
+    name: Unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Build Setup
+        uses: ./.github/actions/build-setup
+        with:
+          qt-host: linux
+          qt-arch: linux_gcc_64
+          build-type: Debug
+          cache-variant: custom
+
+      - name: Install Dependencies
+        uses: ./.github/actions/install-dependencies
+
+      - name: Configure
+        uses: ./.github/actions/cmake-configure
+        with:
+          preset: Linux-debug
+
+      - name: Build
+        id: build
+        uses: ./.github/actions/cmake-build
+
+      # StockUI tests check the upstream UI, which a custom build replaces.
+      - name: Run unit tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: ./.github/actions/run-unit-tests
+        with:
+          include-labels: 'Unit'
+          exclude-labels: 'Flaky|Network|StockUI'
+          report-name: Unit Tests (NextControl)
+          artifact-name: test-results-unit
+          retention-days: 14
+
   linux:
     name: Linux x86_64 AppImage
     runs-on: ubuntu-24.04
@@ -187,7 +231,7 @@ jobs:
   release:
     name: Publish GitHub Release
     if: github.ref_type == 'tag'
-    needs: [linux, android, windows]
+    needs: [test, linux, android, windows]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
