@@ -141,8 +141,14 @@ jobs:
           ndk-version: r21e
           add-to-path: false
 
-      - name: Remove Android SDKs to force usage of android-33 only
-        run: ${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager --list_installed | grep "platforms;android-" | grep -v "platforms;android-33 " | awk '{print $1}' | xargs -I {} ${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager --uninstall "{}"
+      # Current runner images no longer ship android-33, and Qt 5.15's Gradle needs Java 11.
+      - name: Use the android-33 SDK platform only
+        run: |
+          SDKMANAGER="${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          yes | "${SDKMANAGER}" "platforms;android-33" > /dev/null
+          "${SDKMANAGER}" --list_installed | grep "platforms;android-" | grep -v "platforms;android-33 " | awk '{print $1}' | xargs -r -I {} "${SDKMANAGER}" --uninstall "{}"
+          "${SDKMANAGER}" --list_installed | grep "platforms;android-"
+          if [ -n "${JAVA_HOME_11_X64:-}" ]; then echo "JAVA_HOME=${JAVA_HOME_11_X64}" >> "${GITHUB_ENV}"; fi
 
       - name: Install GStreamer
         run: |
