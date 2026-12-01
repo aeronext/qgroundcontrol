@@ -37,10 +37,10 @@ endif()
 # Feature Set Customization
 # ----------------------------------------------------------------------------
 
-# Single flight stack UI: only register the custom PX4-based plugin factory.
-# All firmware plugin code is always compiled; UI adapts at runtime via
-# FirmwarePluginManager::supportedFirmwareClasses().
-set(QGC_DISABLE_APM_PLUGIN_FACTORY ON CACHE BOOL "Disable APM Plugin Factory" FORCE)
+# ArduPilot 機も使うため、APM プラグインファクトリは無効化しない。
+# 無効化すると ArduPilot 機が汎用プラグイン扱いになり「Guided mode not supported by Vehicle.」になる。
+# （以前のビルドの CMake キャッシュに ON が残らないよう、明示的に OFF にする）
+set(QGC_DISABLE_APM_PLUGIN_FACTORY OFF CACHE BOOL "Disable APM Plugin Factory" FORCE)
 
 # Implement custom PX4 plugin factory
 set(QGC_DISABLE_PX4_PLUGIN_FACTORY ON CACHE BOOL "Disable PX4 Plugin Factory" FORCE)
