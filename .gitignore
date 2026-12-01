@@ -91,3 +91,6 @@ Qt*-linux*.tar.*
 node_modules/
 docs/.vitepress/cache/
 docs/.vitepress/dist/
+# custom-aeronext のビルド用シンボリックリンク / ビルド出力
+/custom
+/build-v4.4.5/
