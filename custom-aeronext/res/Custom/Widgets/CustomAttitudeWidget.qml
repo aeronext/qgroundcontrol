@@ -125,7 +125,7 @@ Item {
         color:                      "white"
         visible:                    showHeading
         font.pointSize:             ScreenTools.smallFontPointSize
-        property string _headingString: vehicle ? vehicle.heading.rawValue.toFixed(0) : "OFF"
+        property string _headingString: vehicle ? vehicle.heading.rawValue.toFixed(0) : "オフ"
         property string _headingString2: _headingString.length  === 1 ? "0" + _headingString  : _headingString
         property string _headingString3: _headingString2.length === 2 ? "0" + _headingString2 : _headingString2
     }
