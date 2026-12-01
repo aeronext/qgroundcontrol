@@ -42,5 +42,6 @@ endif()
 # （以前のビルドの CMake キャッシュに ON が残らないよう、明示的に OFF にする）
 set(QGC_DISABLE_APM_PLUGIN_FACTORY OFF CACHE BOOL "Disable APM Plugin Factory" FORCE)
 
-# Implement custom PX4 plugin factory
-set(QGC_DISABLE_PX4_PLUGIN_FACTORY ON CACHE BOOL "Disable PX4 Plugin Factory" FORCE)
+# PX4 機も本家と同じ動作にするため、PX4 プラグインファクトリも無効化しない。
+# 本家サンプルの独自ファクトリは飛行モードを Hold/RTL/Mission に絞るなどの見本用の挙動だった。
+set(QGC_DISABLE_PX4_PLUGIN_FACTORY OFF CACHE BOOL "Disable PX4 Plugin Factory" FORCE)

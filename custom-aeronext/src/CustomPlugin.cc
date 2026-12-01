@@ -4,8 +4,6 @@
 #include "PerimeterScanPlanCreator.h"
 #include "QGCLoggingCategory.h"
 #include "QGCPalette.h"
-#include "QGCMAVLink.h"
-#include "AppSettings.h"
 #include "SettingsManager.h"
 
 #include <QtCore/QApplicationStatic>
@@ -56,25 +54,6 @@ void CustomPlugin::_advancedChanged(bool changed)
 void CustomPlugin::registerCustomSettings(SettingsManager *settingsManager)
 {
     settingsManager->registerCustomSettingsGroup(QStringLiteral("customSettings"), new CustomSettings());
-}
-
-void CustomPlugin::adjustSettingMetaData(const QString& settingsGroup, FactMetaData& metaData, bool &userVisible)
-{
-    QGCCorePlugin::adjustSettingMetaData(settingsGroup, metaData, userVisible);
-
-    if (settingsGroup == AppSettings::settingsGroup) {
-        // This tells QGC than when you are creating Plans while not connected to a vehicle
-        // the specific firmware/vehicle the plan is for.
-        if (metaData.name() == AppSettings::offlineEditingFirmwareClassName) {
-            metaData.setRawDefaultValue(QGCMAVLink::FirmwareClassPX4);
-            userVisible = false;
-            return;
-        } else if (metaData.name() == AppSettings::offlineEditingVehicleClassName) {
-            metaData.setRawDefaultValue(QGCMAVLink::VehicleClassMultiRotor);
-            userVisible = false;
-            return;
-        }
-    }
 }
 
 // ----------------------------------------------------------------------------
