@@ -107,7 +107,6 @@ namespace Aero {
     constexpr const char *DkPanel    = "#0f2338";
     constexpr const char *DkCard     = "#12304d";
     constexpr const char *DkInset    = "#071421";
-    constexpr const char *DkBorder   = "#3a6a96";
     constexpr const char *DkSubtle   = "#1d3a57";
     constexpr const char *DkText     = "#e8eef5";
     constexpr const char *DkTextSub  = "#9fb3c8";
