@@ -1160,6 +1160,21 @@
                 "default":          1
             }
         },
+        {
+            "id":                   216,
+            "rawName":              "MAV_CMD_DO_SPRAYER",
+            "friendlyName":         "Sprayer",
+            "description":          "Enable or disable the liquid sprayer (ArduPilot).",
+            "specifiesCoordinate":  false,
+            "friendlyEdit":         true,
+            "category":             "Advanced",
+            "param1": {
+                "label":            "Sprayer",
+                "enumStrings":      "Disable,Enable",
+                "enumValues":       "0,1",
+                "default":          1
+            }
+        },
         { "id": 220, "rawName": "MAV_CMD_DO_MOUNT_CONTROL_QUAT" },
         { "id": 221, "rawName": "MAV_CMD_DO_GUIDED_MASTER" },
         {

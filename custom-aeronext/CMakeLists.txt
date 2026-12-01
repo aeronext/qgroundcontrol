@@ -61,6 +61,7 @@ set(CUSTOM_IMAGE_RESOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/res/Images/horizontal_speed.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/res/Images/microSD.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/res/Images/odometer.svg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/res/Images/sprayer.svg"
     "${CMAKE_CURRENT_SOURCE_DIR}/res/Images/vertical_speed.svg"
 )
 qgc_set_qt_resource_alias(${CUSTOM_IMAGE_RESOURCES})

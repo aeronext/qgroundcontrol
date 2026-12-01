@@ -557,6 +557,9 @@ QList<MAV_CMD> APMFirmwarePlugin::supportedMissionCommands(QGCMAVLink::VehicleCl
         MAV_CMD_DO_AUTOTUNE_ENABLE,
     };
 
+    // AERONEXT: 散布装置（AC_Sprayer）のオン／オフをミッションで使えるようにする
+    supportedCommands.append(MAV_CMD_DO_SPRAYER);
+
     QList<MAV_CMD> vtolCommands = {
         MAV_CMD_NAV_VTOL_TAKEOFF, MAV_CMD_NAV_VTOL_LAND, MAV_CMD_DO_VTOL_TRANSITION,
     };

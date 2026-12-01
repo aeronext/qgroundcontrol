@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
+  <!-- ノズル -->
+  <rect x="17" y="4" width="14" height="8" rx="2" fill="#ffffff"/>
+  <path d="M20 12 h8 l-2 6 h-4 z" fill="#ffffff"/>
+  <!-- 散布の滴 -->
+  <path d="M24 22 c-2 3 -3 5 -3 6.5 a3 3 0 0 0 6 0 c0 -1.5 -1 -3.5 -3 -6.5 z" fill="#ffffff"/>
+  <path d="M13 26 c-2 3 -3 5 -3 6.5 a3 3 0 0 0 6 0 c0 -1.5 -1 -3.5 -3 -6.5 z" fill="#ffffff"/>
+  <path d="M35 26 c-2 3 -3 5 -3 6.5 a3 3 0 0 0 6 0 c0 -1.5 -1 -3.5 -3 -6.5 z" fill="#ffffff"/>
+  <path d="M18 36 c-2 3 -3 5 -3 6.5 a3 3 0 0 0 6 0 c0 -1.5 -1 -3.5 -3 -6.5 z" fill="#ffffff"/>
+  <path d="M30 36 c-2 3 -3 5 -3 6.5 a3 3 0 0 0 6 0 c0 -1.5 -1 -3.5 -3 -6.5 z" fill="#ffffff"/>
+</svg>
