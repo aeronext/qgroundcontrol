@@ -62,3 +62,16 @@ SOURCES += \
     $$PWD/src/FirmwarePlugin/CustomFirmwarePlugin.cc \
     $$PWD/src/FirmwarePlugin/CustomFirmwarePluginFactory.cc \
 
+
+#-------------------------------------------------------------------------------------
+# AERONEXT アイコン（qgroundcontrol.pro の既定値をここで上書きする）
+
+MacBuild {
+    ICON = $$PWD/res/icons/custom_qgroundcontrol.icns
+}
+
+WindowsBuild {
+    RC_ICONS                    = $$PWD/deploy/windows/WindowsQGC.ico
+    QGC_INSTALLER_ICON          = $$system_path($$PWD/deploy/windows/WindowsQGC.ico)
+    QGC_INSTALLER_HEADER_BITMAP = $$system_path($$PWD/deploy/windows/installheader.bmp)
+}
