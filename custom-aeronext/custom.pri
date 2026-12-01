@@ -1,7 +1,10 @@
 message("Adding Custom Plugin")
 
 #-- Version
-#   本家 QGC と同じバージョン表記（git describe の v4.4.5 系）をそのまま使う
+#   本家 QGC と同じバージョン表記（git describe の v4.4.5 系）をそのまま使う。
+#   ただしタグ v4.4.5-aeronext.N からは VERSION = 4.4.5.aeronext が作られ、Windows の
+#   リソース(.rc)のバージョンは数値のみのためビルドが失敗する。数値の 3 桁だけを残す。
+VERSION = $$section(VERSION, ".", 0, 2)
 
 # ArduPilot 機も使うため、本家サンプルにある APM 無効化（QGC_DISABLE_APM_*）は行わない。
 # 無効化すると ArduPilot 機が汎用プラグイン扱いになり「Guided mode not supported by Vehicle.」になる。
