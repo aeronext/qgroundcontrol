@@ -25,6 +25,7 @@ QList<QLocale::Language> AppSettings::_rgReleaseLanguages = {
     QLocale::Chinese,
     QLocale::Japanese,
     QLocale::Korean,
+    QLocale::Mongolian,
     QLocale::Portuguese,
     QLocale::Russian,
 };
@@ -49,6 +50,7 @@ AppSettings::LanguageInfo_t AppSettings::_rgLanguageInfo[] = {
     { QLocale::Italian,         "Italiano (Italian)" },
     { QLocale::Japanese,        "日本語 (Japanese)" },
     { QLocale::Korean,          "한국어 (Korean)" },
+    { QLocale::Mongolian,       "Монгол (Mongolian)" },
     { QLocale::NorwegianBokmal, "Norsk (Norwegian)" },
     { QLocale::Polish,          "Polskie (Polish)" },
     { QLocale::Portuguese,      "Português (Portuguese)" },
